@@ -76,6 +76,36 @@ def _dataset_from_zarr_array(path: Path, **kwargs: Any) -> Dataset:
     )
 
 
+def _mango_metadata(
+    attrs: Mapping[str, Any],
+) -> tuple[DataType | None, History, str | None]:
+    """Read the datatype, history and dataset id out of a group's ``mango`` attribute.
+
+    :param attrs: The group's attributes.
+    :return: ``(datatype, history, dataset_id)``, with neutral values when there is no ``mango``
+        attribute - a plain OME-Zarr dataset written by some other tool.
+    """
+    if "mango" not in attrs:
+        return None, {}, None
+
+    mango_attrs = attrs["mango"]
+    if not isinstance(mango_attrs, Mapping):
+        raise TypeError(
+            f'Expected "mango" attribute to be a Mapping, got {type(mango_attrs)}'
+        ) from None
+    basename = mango_attrs["basename"]
+    if not isinstance(basename, str):
+        raise TypeError(
+            f'Expected mango "basename" to be a str, got {type(basename)}'
+        ) from None
+    dataset_id_raw = mango_attrs.get("dataset_id")
+    return (
+        DataType.from_basename(basename),
+        mango_attrs["history"],
+        str(dataset_id_raw) if dataset_id_raw is not None else None,
+    )
+
+
 def _dataset_from_zarr_group(path: Path, **kwargs: Any) -> Dataset:
     from ome_zarr_models.v05.image import Image
 
@@ -144,26 +174,7 @@ def _dataset_from_zarr_group(path: Path, **kwargs: Any) -> Dataset:
     voxel_size_root = extract_vector_scale(multiscale.coordinateTransformations)
     voxel_size = tuple(np.array(voxel_size_dataset) * np.array(voxel_size_root))
 
-    if "mango" not in zg.attrs:
-        # Handle a plain OME-Zarr dataset that has no mango attributes
-        datatype = None
-        history: History = {}
-        dataset_id = None
-    else:
-        mango_attrs = zg.attrs["mango"]
-        if not isinstance(mango_attrs, Mapping):
-            raise TypeError(
-                f'Expected "mango" attribute to be a Mapping, got {type(mango_attrs)}'
-            ) from None
-        basename = mango_attrs["basename"]
-        if not isinstance(basename, str):
-            raise TypeError(
-                f'Expected mango "basename" to be a str, got {type(basename)}'
-            ) from None
-        datatype = DataType.from_basename(basename)
-        history = mango_attrs["history"]  # type: ignore[assignment]
-        dataset_id_raw = mango_attrs.get("dataset_id")
-        dataset_id = str(dataset_id_raw) if dataset_id_raw is not None else None
+    datatype, history, dataset_id = _mango_metadata(zg.attrs)
 
     return Dataset(
         data=data,
