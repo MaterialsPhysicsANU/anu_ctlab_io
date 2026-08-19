@@ -39,7 +39,9 @@ repos:
           - matplotlib
           - lark
           - zarr
-          - ome-zarr-models
+          # Must track the floor in pyproject.toml: OME-Zarr 0.6 support lives in the `v06`
+          # package, which only exists from 1.8.0rc2.
+          - ome-zarr-models>=1.8.0rc2
           - dask
           - deprecation
   - repo: https://github.com/adamchainz/blacken-docs

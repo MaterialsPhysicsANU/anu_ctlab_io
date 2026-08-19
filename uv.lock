@@ -12,6 +12,9 @@ resolution-markers = [
     "python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
+[options]
+prerelease-mode = "allow"
+
 [manifest]
 members = [
     "anu-ctlab-io",
@@ -105,7 +108,7 @@ requires-dist = [
     { name = "lark", specifier = ">=1.2.2" },
     { name = "netcdf4", marker = "extra == 'netcdf'", specifier = ">=1.7.4" },
     { name = "numpy", specifier = ">=2.2.3" },
-    { name = "ome-zarr-models", marker = "extra == 'zarr'", specifier = ">=1.7" },
+    { name = "ome-zarr-models", marker = "extra == 'zarr'", specifier = ">=1.8.0rc2" },
     { name = "pillow", marker = "extra == 'zarr'", specifier = ">=11.0" },
     { name = "xarray", specifier = ">=2025.1.2" },
     { name = "zarr", marker = "extra == 'zarr'", specifier = ">=3.1.1" },
@@ -982,16 +985,18 @@ wheels = [
 
 [[package]]
 name = "ome-zarr-models"
-version = "1.7"
+version = "1.9.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
+    { name = "numpy" },
     { name = "pydantic" },
-    { name = "pydantic-zarr" },
+    { name = "pydantic-zarr", version = "0.9.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14'" },
+    { name = "pydantic-zarr", version = "0.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14'" },
     { name = "zarr" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/03/17/f4aa0b46a59ba4e7875dc031f5401f709c9fe987bed9932b067c64bac0e2/ome_zarr_models-1.7.tar.gz", hash = "sha256:3979d304f7669e7a22be0bd8a6dd5dcc93fe85af3d842e56930d2ef2e6929090", size = 107192, upload-time = "2026-04-16T12:23:19.147Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2d/77/004e04d7d41fa27ec01a92ab303d3f7a66b0bf6a81cbbeae88c54520ee8b/ome_zarr_models-1.9.1.tar.gz", hash = "sha256:e98dab94dbc3eb047e9a820fc70bc397e3465c6aa43bf81e2a586981258d89dd", size = 61448, upload-time = "2026-11-23T09:40:59.783Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/80/dd/3e3beee6716a4da1b60dc7dfc5d06d697bd015b11ed70c6c0bc0368aabc6/ome_zarr_models-1.7-py3-none-any.whl", hash = "sha256:4e786af38936e62be50cee000c53bf41091ee7d24b0d304570b43147ef34b6bb", size = 64185, upload-time = "2026-04-16T12:23:17.769Z" },
+    { url = "https://files.pythonhosted.org/packages/63/81/10ccae6e04776d53226108fe8975ea1dd7a58e29c61fa0a317e3a6c7fc61/ome_zarr_models-1.9.1-py3-none-any.whl", hash = "sha256:063fd9b9da6af154340070cf0378afecf2623f232bb0639e6ccd241bc1cf8d2e", size = 75532, upload-time = "2026-11-23T09:40:58.757Z" },
 ]
 
 [[package]]
@@ -1298,6 +1303,12 @@ wheels = [
 name = "pydantic-zarr"
 version = "0.9.1"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version < '3.14' and platform_machine == 'ARM64' and sys_platform == 'win32'",
+    "python_full_version < '3.14' and platform_machine != 'ARM64' and sys_platform == 'win32'",
+    "python_full_version < '3.14' and sys_platform == 'emscripten'",
+    "python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+]
 dependencies = [
     { name = "numpy" },
     { name = "packaging" },
@@ -1306,6 +1317,26 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/c9/5e/d229a51194728917f47f983ff2481ed9ac6ebb2c7b9914c7c1a236707b67/pydantic_zarr-0.9.1.tar.gz", hash = "sha256:37e426eee465099e215d41a2e8dfbd7d8c13b5c26d1a9af2f8649a0549e2123e", size = 78789, upload-time = "2025-12-12T15:56:02.303Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a2/11/d4ad8a19c8a4b94ce5f6594e7d8c2aea55b50f51351f52ed170b0b301baa/pydantic_zarr-0.9.1-py3-none-any.whl", hash = "sha256:a272b32a82f4c44d0bc97ddd395ec9be2c6ac55d549ca7265cba8cd1589502eb", size = 52501, upload-time = "2025-12-12T15:56:01.31Z" },
+]
+
+[[package]]
+name = "pydantic-zarr"
+version = "0.10.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.14' and platform_machine == 'ARM64' and sys_platform == 'win32'",
+    "python_full_version >= '3.14' and platform_machine != 'ARM64' and sys_platform == 'win32'",
+    "python_full_version >= '3.14' and sys_platform == 'emscripten'",
+    "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+]
+dependencies = [
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2f/57/aac9e500abe15719b7406d55871fc8787e7d0ebf83de5f98d44471139f70/pydantic_zarr-0.10.0.tar.gz", hash = "sha256:996b5b4225fb05757e7fff831ee7a75c61f54514a4c2493c7b79635bade7b415", size = 80374, upload-time = "2026-04-23T14:23:12.575Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c7/05/04af0ca9c5747c95591a549509ebbb0a986155015de59f1e4c984e3af9ab/pydantic_zarr-0.10.0-py3-none-any.whl", hash = "sha256:d15769dab43346b070051fdf6e83509d7f55259dd00c6d12be2400935117e230", size = 52809, upload-time = "2026-04-23T14:23:11.011Z" },
 ]
 
 [[package]]
