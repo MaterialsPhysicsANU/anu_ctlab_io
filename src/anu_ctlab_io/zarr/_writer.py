@@ -12,6 +12,7 @@ from dask.delayed import Delayed, delayed
 from anu_ctlab_io._dataset import Dataset
 from anu_ctlab_io._datatype import DataType
 from anu_ctlab_io._parse_history import History
+from anu_ctlab_io._warnings import warn_if_affine_discarded
 from anu_ctlab_io.zarr._array_writer import _write_zarr_array
 from anu_ctlab_io.zarr._layout import (
     ChunkSpec,
@@ -191,6 +192,15 @@ def dataset_to_zarr(
         )
 
     create_array_kwargs = dict(create_array_kwargs or {})
+
+    # No Zarr format this writer produces has anywhere to put a coordinate transform. Warned
+    # here rather than in the writers so the reported location is the caller, not this module.
+    warn_if_affine_discarded(
+        dataset,
+        "A plain Zarr array"
+        if ome_zarr_version is None
+        else f"OME-Zarr {ome_zarr_version.value}",
+    )
 
     if ome_zarr_version is not None:
         logger.debug("Writing OME-Zarr group with version %s", ome_zarr_version)

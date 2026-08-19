@@ -7,6 +7,7 @@ from dask.delayed import Delayed, delayed
 from dask.graph_manipulation import bind
 
 from anu_ctlab_io._dataset import Dataset
+from anu_ctlab_io._warnings import warn_if_affine_discarded
 
 
 class _RawFileStore:
@@ -52,6 +53,8 @@ def dataset_to_raw(
     :param dataset: The :any:`Dataset` to write.
     :param path: The path to write the raw binary file to.
     """
+    warn_if_affine_discarded(dataset, "A headerless raw binary file")
+
     data: da.Array = dataset.data
     le_dtype = data.dtype.newbyteorder("<")
 

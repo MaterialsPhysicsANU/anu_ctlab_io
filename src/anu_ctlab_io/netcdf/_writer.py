@@ -16,6 +16,7 @@ from dask.delayed import Delayed
 from anu_ctlab_io._dataset import Dataset
 from anu_ctlab_io._datatype import DataType
 from anu_ctlab_io._parse_history import History, serialize_history
+from anu_ctlab_io._warnings import warn_if_affine_discarded
 
 
 def dataset_to_netcdf(
@@ -60,6 +61,8 @@ def dataset_to_netcdf(
             DeprecationWarning,
             stacklevel=2,
         )
+
+    warn_if_affine_discarded(dataset, "NetCDF")
 
     if isinstance(path, str):
         path = Path(path)
