@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add support for reading and writing [OME-Zarr 0.6](https://ngff.openmicroscopy.org/specifications/0.6/), via `OMEZarrVersion.v06`
+  - Uses named `coordinateSystems`, with the voxel size on the dataset's own `scale` transform rather than on the multiscale as in 0.5
+  - Reading selects the `multiscales` transform by its declared endpoints, as the 0.6 specification makes these alternative mappings out of the intrinsic system rather than a pipeline; a file offering more than one is rejected
+  - Reading takes the voxel size from whichever level carries it, and rejects a dataset transform that is not a scale (optionally with a translation) rather than reading a rotated matrix's diagonal as a voxel size
+  - The `zarr` extra now requires `ome-zarr-models>=1.8.0rc2`, the first release carrying 0.6 models
+- Add `Dataset.affine`, an optional coordinate transform applied after the voxel scaling, so a registration transform written by `mango` survives a round trip
+  - Only OME-Zarr 0.6 can store it; writing a `Dataset` that has one to any other format discards it with a `TransformNotRepresentableWarning`
+  - A translation in a dataset's `coordinateTransformations` was previously dropped silently; it is now folded into the affine
 - Add explicit and automatic Zarr chunk/shard layout selection through `chunks` and `shards`, including integer element targets, `"auto"` defaults, `None` to disable sharding, and `0` tuple entries to span an axis
 - Add `dimension_separator_threshold` parameter to `dataset_to_zarr()` to automatically use `"/"` as the chunk key encoding separator when the number of chunks exceeds the threshold (default 64), and `"."` otherwise
 - Add `input_aligned_chunks` parameter to `dataset_to_zarr()` to choose Zarr chunks/shards that align with the input dask chunk grid and avoid rechunking before writing
