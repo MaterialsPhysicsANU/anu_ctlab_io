@@ -92,6 +92,7 @@ class Dataset(AbstractDataset):
     _voxel_unit: VoxelUnit
     _voxel_size: tuple[np.float32, np.float32, np.float32]
     _history: History
+    _affine: np.ndarray | None
 
     @staticmethod
     def _raise_missing_extra(module: str, extra: str, cause: ImportError) -> NoReturn:
@@ -110,6 +111,7 @@ class Dataset(AbstractDataset):
         datatype: DataType | None = None,
         history: History | None = None,
         dataset_id: str | None = None,
+        affine: np.ndarray | None = None,
     ) -> None:
         """
         Manually constructs a :any:`Dataset`.
@@ -121,9 +123,20 @@ class Dataset(AbstractDataset):
         :param datatype: The mango datatype of the data. This is an implementation detail only required for parsing NetCDF files.
         :param history: The history of the :any:`Dataset`.
         :param dataset_id: The dataset identifier from the source file.
+        :param affine: An optional coordinate transform, see :any:`Dataset.affine`.
+        :raises ValueError: If ``affine`` is not a square homogeneous matrix matching the number of dimensions.
         """
         if history is None:
             history = {}
+
+        if affine is not None:
+            affine = np.asarray(affine, dtype=np.float64)
+            expected = (len(dimension_names) + 1, len(dimension_names) + 1)
+            if affine.shape != expected:
+                raise ValueError(
+                    f"affine must be a homogeneous matrix of shape {expected} for "
+                    f"{len(dimension_names)} dimensions, got {affine.shape}"
+                )
 
         self._data = data
         self._dimension_names = dimension_names
@@ -132,6 +145,7 @@ class Dataset(AbstractDataset):
         self._voxel_size = voxel_size
         self._history = history
         self._dataset_id = dataset_id
+        self._affine = affine
 
     @classmethod
     def from_path(
@@ -311,6 +325,28 @@ class Dataset(AbstractDataset):
         return self._dimension_names
 
     @property
+    def affine(self) -> np.ndarray | None:
+        """An additional coordinate transform applied after the voxel scaling, or ``None``.
+
+        This is everything in the array-index to physical-coordinate mapping *other than*
+        :any:`Dataset.voxel_size`, so that the full mapping is::
+
+            physical = affine @ (voxel_size * index)
+
+        It is a homogeneous ``(ndim + 1, ndim + 1)`` matrix of ``float64``, with axes in the same
+        order as :any:`Dataset.dimension_names` (usually ``z, y, x``).
+
+        Defining it this way keeps a single field lossless. A registration transform is the usual
+        occupant, but an OME-Zarr 0.6 dataset may also place a translation alongside the scale,
+        and since this library has no separate coordinate-origin concept that translation is
+        folded in here rather than being dropped.
+
+        Only the OME-Zarr 0.6 format can store this. Writing a :any:`Dataset` that has one to any
+        other format discards it, with a :any:`TransformNotRepresentableWarning`.
+        """
+        return self._affine
+
+    @property
     def history(self) -> History:
         """The history metadata associated with the :any:`Dataset`."""
         return self._history
@@ -409,6 +445,7 @@ class Dataset(AbstractDataset):
         voxel_unit: VoxelUnit | None = None,
         dimension_names: tuple[str, ...] | None = None,
         datatype: DataType | None = None,
+        affine: np.ndarray | None = None,
         history_entry: HistoryValue | None = None,
         history_key: str | None = None,
         dataset_id_suffix: str | None = None,
@@ -426,6 +463,9 @@ class Dataset(AbstractDataset):
         :param voxel_unit: New voxel unit. If None, uses source's voxel_unit.
         :param dimension_names: New dimension names. If None, uses source's dimension_names.
         :param datatype: New datatype. If None, uses source's datatype.
+        :param affine: New coordinate transform, see :any:`Dataset.affine`. If None, uses
+            source's affine. Note this means an affine cannot be cleared with this method;
+            construct a :any:`Dataset` directly to do that.
         :param history_entry: History entry to add documenting the modification.
             If provided, a new history entry is added with the given key.
         :param history_key: Key for the history entry. If None and history_entry is provided,
@@ -487,6 +527,7 @@ class Dataset(AbstractDataset):
             datatype=datatype if datatype is not None else source._datatype,
             history=new_history,
             dataset_id=new_dataset_id,
+            affine=affine if affine is not None else source._affine,
         )
 
 

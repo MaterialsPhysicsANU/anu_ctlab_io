@@ -17,6 +17,7 @@ def _make_dataset():
         datatype=anu_ctlab_io.DataType.TOMO,
         history=None,
         data=None,
+        affine=None,
     ):
         if data is None:
             data = np.arange(np.prod(shape), dtype=dtype).reshape(shape)
@@ -29,8 +30,20 @@ def _make_dataset():
                 voxel_size=voxel_size,
                 datatype=datatype,
                 history=history,
+                affine=affine,
             ),
             dask_data,
         )
 
     return make_dataset
+
+
+@pytest.fixture
+def rigid_affine():
+    """A rotation plus a translation, deliberately asymmetric so an axis-order slip shows up."""
+    angle = 0.4
+    cos, sin = np.cos(angle), np.sin(angle)
+    affine = np.eye(4, dtype=np.float64)
+    affine[:3, :3] = [[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]]
+    affine[:3, 3] = [1.5, -2.0, 3.0]
+    return affine
