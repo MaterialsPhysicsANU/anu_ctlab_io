@@ -412,6 +412,38 @@ def test_mean_and_mode_downsample_methods(
     )
 
 
+@pytest.mark.parametrize("shards", [(8, 8, 8), None])
+@pytest.mark.parametrize("method", ["mean", "mode"])
+def test_slabbed_downsampling_matches_whole_block(
+    _make_dataset, tmp_path, monkeypatch, method, shards
+):
+    """Downsampling in small slabs writes the same pyramid on both write paths."""
+    import zarr
+
+    data = np.random.default_rng(0).integers(0, 4, (33, 30, 27), dtype=np.uint16)
+    dataset, _ = _make_dataset(data.shape, chunks=(16, 30, 27), data=data)
+
+    def write(path):
+        anu_ctlab_io.zarr.dataset_to_zarr(
+            dataset,
+            path,
+            chunks=(4, 4, 4),
+            shards=shards,
+            downsample_method=method,
+        )
+        group = zarr.open_group(path, mode="r")
+        return [group[key][...] for key in sorted(group.array_keys())]
+
+    expected = write(tmp_path / "whole.zarr")
+    monkeypatch.setattr(_multiscale, "_DOWNSAMPLE_SLAB_ELEMENTS", 64)
+    monkeypatch.setattr(_multiscale, "_DOWNSAMPLE_READ_ELEMENTS", 512)
+    actual = write(tmp_path / "slabbed.zarr")
+
+    assert len(actual) == len(expected) > 2
+    for actual_level, expected_level in zip(actual, expected, strict=True):
+        np.testing.assert_array_equal(actual_level, expected_level)
+
+
 def test_mode_downsample_selects_non_tied_majority_after_sorting():
     """Mode counts stay aligned with sorted values."""
     block = np.array([0, 0, 0, 2, 1, 2, 2, 2], dtype=np.uint8).reshape(2, 2, 2)
