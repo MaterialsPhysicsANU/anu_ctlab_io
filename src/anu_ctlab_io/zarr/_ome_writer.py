@@ -254,7 +254,10 @@ def _write_ome_zarr_group(
     for level in range(len(level_specs)):
         scale = VectorScale(type="scale", scale=[float(2**level)] * ndim)
         transforms: tuple[VectorScale] | tuple[VectorScale, VectorTranslation]
-        if level > 0:
+        # Strided samples keep the first voxel of each 2x block, so they stay
+        # aligned with level 0. Mean and mode represent the whole block, so
+        # they shift to its centre.
+        if level > 0 and downsample_method != "strided":
             transforms = (
                 scale,
                 VectorTranslation(

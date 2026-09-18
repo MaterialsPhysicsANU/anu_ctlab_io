@@ -170,8 +170,18 @@ def test_multiscale_stop_threshold_uses_level_0_storage_unit(_make_dataset, tmp_
     assert zarr.open_array(output_path / "1", mode="r").shape == (8, 8, 8)
 
 
-def test_ome_zarr_multiscale_metadata_transforms(_make_dataset, tmp_path):
-    """Level transforms use 2x scales and half-voxel translations."""
+@pytest.mark.parametrize(
+    ("downsample_method", "translations"),
+    [
+        ("strided", [None, None]),
+        ("mean", [[0.5, 0.5, 0.5], [1.5, 1.5, 1.5]]),
+        ("mode", [[0.5, 0.5, 0.5], [1.5, 1.5, 1.5]]),
+    ],
+)
+def test_ome_zarr_multiscale_metadata_transforms(
+    _make_dataset, tmp_path, downsample_method, translations
+):
+    """Level transforms use 2x scales, with half-voxel translations for block methods."""
     import zarr
 
     dataset, _ = _make_dataset((16, 16, 16), chunks=(4, 4, 4), voxel_size=(2, 3, 4))
@@ -183,6 +193,7 @@ def test_ome_zarr_multiscale_metadata_transforms(_make_dataset, tmp_path):
         chunks="auto",
         shards=None,
         input_aligned_chunks=True,
+        downsample_method=downsample_method,
     )
 
     ome = zarr.open_group(output_path, mode="r").attrs["ome"]
@@ -196,14 +207,11 @@ def test_ome_zarr_multiscale_metadata_transforms(_make_dataset, tmp_path):
     assert datasets[0]["coordinateTransformations"] == [
         {"type": "scale", "scale": [1.0, 1.0, 1.0]}
     ]
-    assert datasets[1]["coordinateTransformations"] == [
-        {"type": "scale", "scale": [2.0, 2.0, 2.0]},
-        {"type": "translation", "translation": [0.5, 0.5, 0.5]},
-    ]
-    assert datasets[2]["coordinateTransformations"] == [
-        {"type": "scale", "scale": [4.0, 4.0, 4.0]},
-        {"type": "translation", "translation": [1.5, 1.5, 1.5]},
-    ]
+    for level, translation in enumerate(translations, start=1):
+        expected = [{"type": "scale", "scale": [float(2**level)] * 3}]
+        if translation is not None:
+            expected.append({"type": "translation", "translation": translation})
+        assert datasets[level]["coordinateTransformations"] == expected
 
 
 def test_plain_zarr_output_remains_single_scale(_make_dataset, tmp_path):
