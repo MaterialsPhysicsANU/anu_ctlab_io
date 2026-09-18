@@ -1,5 +1,6 @@
 """Build and write OME-Zarr multiscale pyramids."""
 
+import itertools
 from collections.abc import Sequence
 from math import prod
 from pathlib import Path
@@ -14,6 +15,12 @@ from dask.delayed import Delayed, delayed
 from anu_ctlab_io.zarr._layout import ChunkShape
 
 type DownsampleMethod = Literal["strided", "mean", "mode"]
+
+# Source elements downsampled at once, bounding temporary memory for large blocks.
+_DOWNSAMPLE_SLAB_ELEMENTS = 2**24
+# Maximum source elements read from an unsharded Zarr array at once when
+# downsampling a stored level.
+_DOWNSAMPLE_READ_ELEMENTS = 2**28
 
 
 def _can_downsample_shape_by_two(shape: ChunkShape) -> bool:
@@ -91,11 +98,42 @@ def _downsample_block_by_two(
     if method == "strided":
         return block[(slice(None, None, 2),) * block.ndim]
 
+    output = np.empty(_downsampled_block_shape(block), dtype=block.dtype)
+    rows = _downsample_slab_rows(block.shape, _DOWNSAMPLE_SLAB_ELEMENTS)
+    for start in range(0, output.shape[0], rows):
+        stop = min(start + rows, output.shape[0])
+        output[start:stop] = _downsample_slab_by_two(
+            block[2 * start : 2 * stop], method
+        )
+    return output
+
+
+def _downsample_slab_by_two(
+    block: np.ndarray,
+    method: Literal["mean", "mode"],
+) -> np.ndarray:
     if method == "mode":
         return _downsample_block_mode(block)
 
     downsampled = _downsample_block_mean(block)
     return _cast_mean_downsampled_block(downsampled, np.dtype(block.dtype))
+
+
+def _downsample_slab_rows(
+    source_shape: ChunkShape,
+    slab_elements: int,
+    source_row_alignment: int = 1,
+) -> int:
+    """Return the number of output rows (axis 0) to downsample per slab.
+
+    Slabs span about ``slab_elements`` source elements, rounded to a multiple of
+    ``source_row_alignment`` source rows when possible.
+    """
+    source_rows = slab_elements // max(1, prod(source_shape[1:]))
+    source_rows = max(
+        source_row_alignment, source_rows - source_rows % source_row_alignment
+    )
+    return max(1, source_rows // 2)
 
 
 def _downsample_array_by_two(
@@ -149,21 +187,26 @@ def _downsample_block_mode(block: np.ndarray) -> np.ndarray:
         values[destination] = part
         valid[destination] = True
 
-    order = np.argsort(values, axis=0, kind="stable")
-    sorted_values = np.take_along_axis(values, order, axis=0)
-    sorted_valid = np.take_along_axis(valid, order, axis=0)
-
-    counts = np.zeros_like(values, dtype=np.uint8)
-    for index in range(values.shape[0]):
-        counts[index] = np.sum((values == sorted_values[index]) & valid, axis=0)
-    counts[~sorted_valid] = 0
-
-    best_count = np.max(counts, axis=0, keepdims=True)
-    winners = sorted_valid & (counts == best_count)
-    winner_indices = np.argmax(winners, axis=0, keepdims=True)
-    return cast(
-        np.ndarray, np.take_along_axis(sorted_values, winner_indices, axis=0)[0]
-    )
+    # Keep a running best (highest count, then smallest value) over the 2**ndim
+    # candidates. The first candidate is always valid, so invalid candidates
+    # (count 0) never win.
+    best_values: np.ndarray = values[0].copy()
+    best_counts = np.zeros(output_shape, dtype=np.uint8)
+    counts = np.empty(output_shape, dtype=np.uint8)
+    matches = np.empty(output_shape, dtype=bool)
+    for index in range(len(values)):
+        counts.fill(0)
+        for other in range(len(values)):
+            np.equal(values[other], values[index], out=matches)
+            matches &= valid[other]
+            counts += matches
+        counts *= valid[index]
+        better = (counts > best_counts) | (
+            (counts == best_counts) & (values[index] < best_values)
+        )
+        np.copyto(best_values, values[index], where=better)
+        np.copyto(best_counts, counts, where=better)
+    return best_values
 
 
 def _complete_delayed_writes(*_results: Any) -> None:
@@ -280,8 +323,64 @@ def _write_downsampled_zarr_region(
     source = zarr.open_array(source_path, mode="r")
     destination = zarr.open_array(destination_path, mode="r+")
     source_region = _upsampled_source_region(destination_region, source_shape)
-    source_block = np.asarray(source[source_region])
-    destination[destination_region] = _downsample_block_by_two(source_block, method)
+    source_region_shape = tuple(
+        cast(int, item.stop) - cast(int, item.start) for item in source_region
+    )
+    output = np.empty(_downsampled_shape(source_region_shape), dtype=destination.dtype)
+    # Read the 2**ndim times larger source region in pieces to bound memory.
+    for tile in _source_read_tiles(source, source_region):
+        output_tile = tuple(
+            slice(
+                (cast(int, item.start) - cast(int, region_item.start)) // 2,
+                (cast(int, item.stop) - cast(int, region_item.start) + 1) // 2,
+            )
+            for item, region_item in zip(tile, source_region, strict=True)
+        )
+        output[output_tile] = _downsample_block_by_two(np.asarray(source[tile]), method)
+    destination[destination_region] = output
+
+
+def _source_read_tiles(
+    source: zarr.Array[Any],
+    region: tuple[slice, ...],
+) -> list[tuple[slice, ...]]:
+    """Split a source region into pieces to read and downsample separately.
+
+    Sharded sources are read one shard at a time: Zarr reads a whole shard in one
+    request, but fetches a partial shard chunk by chunk, which is much slower.
+    Memory is bounded by the shard size, which the destination region needs
+    anyway. Other sources are read in slabs of whole chunk rows along axis 0.
+    Every piece starts at an even offset, so each downsamples independently.
+    """
+    shards = source.shards
+    if shards is not None and all(size % 2 == 0 for size in shards):
+        return list(
+            itertools.product(
+                *(
+                    _axis_tiles(item, size)
+                    for item, size in zip(region, shards, strict=True)
+                )
+            )
+        )
+
+    region_shape = tuple(
+        cast(int, item.stop) - cast(int, item.start) for item in region
+    )
+    chunks = source.chunks
+    alignment = chunks[0] if prod(chunks) <= _DOWNSAMPLE_READ_ELEMENTS else 1
+    rows = 2 * _downsample_slab_rows(region_shape, _DOWNSAMPLE_READ_ELEMENTS, alignment)
+    first_row, last_row = cast(int, region[0].start), cast(int, region[0].stop)
+    return [
+        (slice(row, min(row + rows, last_row)), *region[1:])
+        for row in range(first_row, last_row, rows)
+    ]
+
+
+def _axis_tiles(axis_region: slice, size: int) -> list[slice]:
+    """Split one axis of a region at multiples of ``size``."""
+    start, stop = cast(int, axis_region.start), cast(int, axis_region.stop)
+    edges = [start, *range((start // size + 1) * size, stop, size), stop]
+    return [slice(low, high) for low, high in zip(edges[:-1], edges[1:], strict=True)]
 
 
 def _direct_multiscale_prefix_level_count(
