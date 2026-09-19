@@ -985,11 +985,14 @@ def test_write_slice_thumbnails(_make_dataset, tmp_path, ome_zarr_version):
 
     node = zarr.open(output_path, zarr_format=3)
     attrs = dict(node.attrs)
-    assert any(
-        convention["uuid"] == "38a1d2ca-5f40-4ee2-b4d5-5e87bfeb7549"
-        for convention in attrs["zarr_conventions"]
-    )
+    # Registered under both v1 and v2 of the thumbnails convention
+    assert [convention["uuid"] for convention in attrs["zarr_conventions"]] == [
+        "49326c01-1180-4743-b15f-f7157038a6ab",
+        "38a1d2ca-5f40-4ee2-b4d5-5e87bfeb7549",
+    ]
     assert len(attrs["thumbnails"]) == 3
+    # v1 readers use `path` and v2 readers use `uri`
+    assert all(entry["path"] == entry["uri"] for entry in attrs["thumbnails"])
 
     planes = {
         "xy": data[shape[0] // 2, :, :],

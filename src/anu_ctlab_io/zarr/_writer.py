@@ -33,13 +33,21 @@ type ChunkShape = tuple[int, ...]
 type ChunkSpec = ChunkShape | int | Literal["auto"]
 type ShardSpec = ChunkShape | int | Literal["auto"] | None
 
-_THUMBNAILS_CONVENTION = {
-    "schema_url": "https://raw.githubusercontent.com/zarr-conventions/thumbnails/refs/tags/v2/schema.json",
-    "spec_url": "https://github.com/zarr-conventions/thumbnails/blob/v2/README.md",
-    "uuid": "38a1d2ca-5f40-4ee2-b4d5-5e87bfeb7549",
-    "name": "thumbnails",
-    "description": "Metadata for thumbnails representing Zarr data",
-}
+# Thumbnails are registered under both v1 and v2 of the convention. Entries carry
+# both v1's ``path`` and v2's ``uri``, so readers of either version can use them.
+_THUMBNAILS_CONVENTIONS = [
+    {
+        "schema_url": f"https://raw.githubusercontent.com/zarr-conventions/thumbnails/refs/tags/{version}/schema.json",
+        "spec_url": f"https://github.com/zarr-conventions/thumbnails/blob/{version}/README.md",
+        "uuid": uuid,
+        "name": "thumbnails",
+        "description": "Metadata for thumbnails representing Zarr data",
+    }
+    for version, uuid in (
+        ("v1", "49326c01-1180-4743-b15f-f7157038a6ab"),
+        ("v2", "38a1d2ca-5f40-4ee2-b4d5-5e87bfeb7549"),
+    )
+]
 
 
 class OMEZarrVersion(Enum):
@@ -665,6 +673,7 @@ def _write_thumbnail_planes(
                     "width": image.width,
                     "height": image.height,
                     "media_type": "image/jpeg",
+                    "path": image_path,
                     "uri": image_path,
                     "description": f"Middle {plane_name.upper()} slice{desc_suffix}",
                     "attributes": {
@@ -675,7 +684,12 @@ def _write_thumbnail_planes(
             )
 
     conventions = list(node.attrs.get("zarr_conventions", []))  # type: ignore[arg-type]
-    conventions.append(_THUMBNAILS_CONVENTION)
+    registered = {convention.get("uuid") for convention in conventions}  # type: ignore[union-attr]
+    conventions.extend(
+        convention
+        for convention in _THUMBNAILS_CONVENTIONS
+        if convention["uuid"] not in registered
+    )
     node.attrs["zarr_conventions"] = conventions
     node.attrs["thumbnails"] = entries
 
