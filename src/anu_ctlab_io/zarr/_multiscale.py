@@ -85,9 +85,7 @@ def _cast_mean_downsampled_block(block: np.ndarray, dtype: np.dtype[Any]) -> np.
     dtype = np.dtype(dtype)
     if np.issubdtype(dtype, np.integer):
         info = np.iinfo(dtype)
-        return cast(
-            np.ndarray, np.clip(np.rint(block), info.min, info.max).astype(dtype)
-        )
+        return np.clip(np.rint(block), info.min, info.max).astype(dtype)
     return block.astype(dtype)
 
 
