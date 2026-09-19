@@ -9,7 +9,7 @@ from typing import Any
 
 import dask
 import dask.array as da
-import h5netcdf.legacyapi as nc4  # type: ignore[import-not-found]
+import h5netcdf.legacyapi as nc4
 import numpy as np
 from dask.delayed import Delayed
 
