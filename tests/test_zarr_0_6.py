@@ -418,7 +418,8 @@ def test_a_scale_on_the_multiscale_is_read_as_the_voxel_size(_make_dataset):
     assert read.affine is None
 
 
-def test_scales_on_both_levels_multiply_into_the_voxel_size(_make_dataset):
+def test_a_scale_over_a_dataset_scale_is_the_affine(_make_dataset):
+    """Only an identity on the dataset moves the voxel size to the multiscale."""
     dataset, _ = _make_dataset(SHAPE, voxel_size=(2.0, 2.0, 2.0))
     with tempfile.TemporaryDirectory() as tmpdir:
         path = _write(dataset, tmpdir)
@@ -440,8 +441,41 @@ def test_scales_on_both_levels_multiply_into_the_voxel_size(_make_dataset):
 
         read = anu_ctlab_io.Dataset.from_path(path)
 
-    assert np.allclose(read.voxel_size, (3.0, 6.0, 10.0))
-    assert read.affine is None
+    assert np.allclose(read.voxel_size, (2.0, 2.0, 2.0))
+    assert np.allclose(read.affine, np.diag([1.5, 3.0, 5.0, 1.0]))
+
+
+@pytest.mark.parametrize(
+    "affine",
+    [np.diag([2.0, 2.0, 2.0, 1.0]), np.diag([-1.0, 1.0, 1.0, 1.0])],
+    ids=["scale", "flip"],
+)
+@pytest.mark.parametrize("voxel_size", [(1.0, 1.0, 1.0), (2.0, 3.0, 4.0)])
+def test_a_diagonal_affine_round_trips(_make_dataset, affine, voxel_size):
+    dataset, _ = _make_dataset(SHAPE, voxel_size=voxel_size, affine=affine)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        read = anu_ctlab_io.Dataset.from_path(_write(dataset, tmpdir))
+
+    assert np.allclose(read.voxel_size, voxel_size)
+    assert np.allclose(read.affine, affine)
+
+
+def test_a_negative_dataset_scale_is_a_flip_in_the_affine(_make_dataset):
+    dataset, _ = _make_dataset(SHAPE)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = _write(dataset, tmpdir)
+
+        def mutate(multiscale):
+            multiscale["datasets"][0]["coordinateTransformations"][0]["scale"] = [
+                -2,
+                3,
+                4,
+            ]
+
+        read = anu_ctlab_io.Dataset.from_path(_patch_multiscale(path, mutate))
+
+    assert np.allclose(read.voxel_size, (2.0, 3.0, 4.0))
+    assert np.allclose(read.affine, np.diag([-1.0, 1.0, 1.0, 1.0]))
 
 
 def test_a_rotating_dataset_transform_is_rejected(_make_dataset, rigid_affine):
