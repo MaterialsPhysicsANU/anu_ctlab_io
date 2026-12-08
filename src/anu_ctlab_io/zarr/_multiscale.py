@@ -61,13 +61,6 @@ def _safe_downsample_rechunk_shape(
     )
 
 
-def _array_fits_in_store_unit(
-    shape: ChunkShape,
-    store_unit_elements: int,
-) -> bool:
-    return prod(shape) <= store_unit_elements
-
-
 def _disable_single_subchunk_sharding(
     chunks: ChunkShape,
     subchunks: ChunkShape | None,
@@ -128,22 +121,6 @@ def _downsample_slab_rows(
         source_row_alignment, source_rows - source_rows % source_row_alignment
     )
     return max(1, source_rows // 2)
-
-
-def _downsample_array_by_two(
-    data_array: da.Array,
-    method: DownsampleMethod,
-) -> da.Array:
-    return cast(
-        da.Array,
-        da.map_blocks(  # type: ignore[no-untyped-call]
-            _downsample_block_by_two,
-            data_array,
-            method,
-            dtype=data_array.dtype,
-            chunks=_downsampled_chunks(data_array.chunks),
-        ),
-    )
 
 
 def _downsampled_block_shape(block: np.ndarray) -> ChunkShape:
