@@ -121,6 +121,8 @@ def _mango_metadata(
 
 def _dataset_from_ome_0_6_group(path: Path, zg: zarr.Group, **kwargs: Any) -> Dataset:
     """Read an OME-Zarr 0.6 image group."""
+    from ome_zarr_models.v06.coordinate_transforms import Identity
+
     from anu_ctlab_io.zarr._ome_0_6 import (
         intrinsic_to_output,
         is_scale_like,
@@ -165,12 +167,19 @@ def _dataset_from_ome_0_6_group(path: Path, zg: zarr.Group, **kwargs: Any) -> Da
             f"{intrinsic.name!r} coordinate system cannot be represented as a voxel size."
         ) from None
 
-    # 0.6 does not say which level carries the voxel size, and both placements occur - this
-    # library writes it on the dataset for 0.6 and on the multiscale for 0.5.
+    # The voxel size is the dataset scale, which is where this library writes it. Only an
+    # identity there leaves it to a scale on the multiscale, the placement 0.5 used. Checking the
+    # type, not the matrix, keeps a written voxel size of 1 apart from no voxel size.
     full = to_output @ index_to_intrinsic
-    scale_source = full if is_scale_like(to_output, ndim) else index_to_intrinsic
+    scale_source = (
+        full
+        if isinstance(dataset.coordinateTransformations[0], Identity)
+        and is_scale_like(to_output, ndim)
+        else index_to_intrinsic
+    )
 
-    scale = np.diagonal(scale_source)[:ndim]
+    # A voxel size is a length; a negative scale is an axis flip, which goes in the affine.
+    scale = np.abs(np.diagonal(scale_source)[:ndim])
     if np.any(scale == 0.0):
         raise ValueError(
             f"Provided zarr has a degenerate voxel size {tuple(scale)}, derived from its "
