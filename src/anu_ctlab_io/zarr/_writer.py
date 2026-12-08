@@ -19,7 +19,6 @@ from anu_ctlab_io.zarr._layout import (
 )
 from anu_ctlab_io.zarr._multiscale import DownsampleMethod
 from anu_ctlab_io.zarr._ome_writer import OMEZarrVersion, _write_ome_zarr_group
-from anu_ctlab_io.zarr._thumbnails import _has_xyz_planes, _write_thumbnails_task
 
 __all__ = ["OMEZarrVersion", "dataset_to_zarr"]
 
@@ -235,15 +234,22 @@ def dataset_to_zarr(
             rechunk_before_store=not input_aligned_chunks,
         )
 
-    if slice_thumbnails and _has_xyz_planes(data_array, dataset):
-        # The writers create the group or array eagerly, so the node exists already.
-        thumbnails = _write_thumbnails_task(
-            zarr.open(path, zarr_format=3),
-            data_array,
-            dataset,
-            include_full=slice_thumbnails == "full",
+    if slice_thumbnails:
+        # Imported here so that reading Zarr does not need Pillow.
+        from anu_ctlab_io.zarr._thumbnails import (
+            _has_xyz_planes,
+            _write_thumbnails_task,
         )
-        write = delayed(lambda *_: None)(write, thumbnails)
+
+        if _has_xyz_planes(data_array, dataset):
+            # The writers create the group or array eagerly, so the node exists already.
+            thumbnails = _write_thumbnails_task(
+                zarr.open(path, zarr_format=3),
+                data_array,
+                dataset,
+                include_full=slice_thumbnails == "full",
+            )
+            write = delayed(lambda *_: None)(write, thumbnails)
     if compute:
         write.compute()  # type: ignore[no-untyped-call]
         return None
