@@ -20,17 +20,16 @@ from ome_zarr_models.v05.multiscales import Dataset as OMEDataset
 from ome_zarr_models.v05.multiscales import Multiscale
 
 from anu_ctlab_io._dataset import Dataset
+from anu_ctlab_io.zarr._array_writer import _create_array
 from anu_ctlab_io.zarr._layout import (
     ChunkShape,
     ChunkSpec,
-    _chunk_key_encoding,
     _resolve_zarr_layout,
 )
 from anu_ctlab_io.zarr._multiscale import (
     DownsampleMethod,
     _build_direct_ome_zarr_write,
     _chunk_grid_preserves_downsample_alignment,
-    _disable_single_subchunk_sharding,
     _downsampled_chunks,
     _downsampled_shape,
     _safe_downsample_rechunk_shape,
@@ -135,15 +134,8 @@ def _write_ome_zarr_group(
     If ``subchunks`` is ``None``, the array is written without the sharding codec.
     """
 
-    if not str(path).endswith(".zarr"):
-        path = Path(str(path) + ".zarr")
-
     ndim = data_array.ndim
-    dimension_names = (
-        dataset.dimension_names[:ndim]
-        if len(dataset.dimension_names) >= ndim
-        else dataset.dimension_names
-    )
+    dimension_names = dataset.dimension_names[:ndim]
 
     axes = [
         Axis(name=name, type="space", unit=dataset.voxel_unit.to_full_name())
@@ -262,41 +254,21 @@ def _write_ome_zarr_group(
     if mango_attrs:
         root.attrs["mango"] = mango_attrs
 
-    zarr_arrays: list[zarr.Array[Any]] = []
-    for level, (level_shape, (level_chunks, level_subchunks)) in enumerate(
-        (spec.shape, spec.layout) for spec in level_specs
-    ):
-        level_chunks, level_subchunks = _disable_single_subchunk_sharding(
-            level_chunks, level_subchunks
-        )
-        level_create_array_kwargs = dict(create_array_kwargs)
-        if dimension_separator_threshold is not None:
-            level_create_array_kwargs["chunk_key_encoding"] = _chunk_key_encoding(
-                level_shape, level_chunks, dimension_separator_threshold
-            )
-
-        array = root.create_array(
-            str(level),
-            shape=level_shape,
-            chunks=level_subchunks or level_chunks,
-            shards=level_chunks if level_subchunks is not None else None,
-            dtype=data_array.dtype,
-            dimension_names=list(dimension_names),
-            overwrite=True,
-            **level_create_array_kwargs,
-        )
-        zarr_arrays.append(array)
-        logger.debug(
-            "Created OME-Zarr array: path=%s/%s, shape=%s, dtype=%s, chunks=%s, "
-            "shards=%s, dimension_names=%s",
+    zarr_arrays = [
+        _create_array(
             path,
-            level,
-            array.shape,
-            array.dtype,
-            array.chunks,
-            array.shards,
-            dimension_names,
+            name=str(level),
+            shape=spec.shape,
+            dtype=data_array.dtype,
+            dimension_names=dimension_names,
+            chunks=spec.chunks,
+            # A shard holding a single subchunk only adds sharding overhead.
+            subchunks=None if spec.subchunks == spec.chunks else spec.subchunks,
+            create_array_kwargs=create_array_kwargs,
+            dimension_separator_threshold=dimension_separator_threshold,
         )
+        for level, spec in enumerate(level_specs)
+    ]
 
     result = _build_direct_ome_zarr_write(
         store_data_array,

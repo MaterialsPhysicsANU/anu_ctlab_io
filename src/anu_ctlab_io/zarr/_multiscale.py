@@ -62,15 +62,6 @@ def _safe_downsample_rechunk_shape(
     )
 
 
-def _disable_single_subchunk_sharding(
-    chunks: ChunkShape,
-    subchunks: ChunkShape | None,
-) -> tuple[ChunkShape, ChunkShape | None]:
-    if subchunks == chunks:
-        return chunks, None
-    return chunks, subchunks
-
-
 def _cast_mean_downsampled_block(block: np.ndarray, dtype: np.dtype[Any]) -> np.ndarray:
     dtype = np.dtype(dtype)
     if np.issubdtype(dtype, np.integer):

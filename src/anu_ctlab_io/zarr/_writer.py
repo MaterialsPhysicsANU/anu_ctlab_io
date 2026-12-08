@@ -14,7 +14,6 @@ from anu_ctlab_io._parse_history import History
 from anu_ctlab_io.zarr._array_writer import _write_zarr_array
 from anu_ctlab_io.zarr._layout import (
     ChunkSpec,
-    _chunk_key_encoding,
     _resolve_zarr_layout,
 )
 from anu_ctlab_io.zarr._multiscale import DownsampleMethod
@@ -101,8 +100,9 @@ def dataset_to_zarr(
         a :any:`dask.delayed.Delayed` for deferred execution.
     :param extra_attrs: Additional attributes to include in mango metadata.
     """
-    if isinstance(path, str):
-        path = Path(path)
+    if not str(path).endswith(".zarr"):
+        path = f"{path}.zarr"
+    path = Path(path)
 
     logger.debug(
         "Writing dataset to Zarr: path=%s, datatype=%s, dataset_id=%s, "
@@ -213,24 +213,15 @@ def dataset_to_zarr(
             subchunks,
             not input_aligned_chunks,
         )
-        if dimension_separator_threshold is not None:
-            create_array_kwargs["chunk_key_encoding"] = _chunk_key_encoding(
-                data_array.shape, chunks, dimension_separator_threshold
-            )
-            logger.debug(
-                "Selected chunk key encoding: key_chunks=%s, encoding=%s",
-                chunks,
-                create_array_kwargs["chunk_key_encoding"],
-            )
-
         logger.debug("Writing plain Zarr array")
         return _write_zarr_array(
             data_array,
             path,
-            dataset,
+            dimension_names=dataset.dimension_names[: data_array.ndim],
             chunks=chunks,
             subchunks=subchunks,
             create_array_kwargs=create_array_kwargs,
+            dimension_separator_threshold=dimension_separator_threshold,
             mango_attrs=mango_attrs,
             rechunk_before_store=not input_aligned_chunks,
             compute=compute,
