@@ -29,7 +29,6 @@ from anu_ctlab_io.zarr._multiscale import (
     DownsampleMethod,
     _array_fits_in_store_unit,
     _build_direct_ome_zarr_write,
-    _can_downsample_shape_by_two,
     _chunk_grid_preserves_downsample_alignment,
     _disable_single_subchunk_sharding,
     _downsample_array_by_two,
@@ -199,14 +198,6 @@ def _write_ome_zarr_group(
                     level_0_store_unit,
                 )
                 break
-            if not _can_downsample_shape_by_two(current_shape):
-                logger.debug(
-                    "Stopping OME-Zarr pyramid at level %s because shape=%s cannot "
-                    "be downsampled by two on every axis.",
-                    len(level_specs) - 1,
-                    current_shape,
-                )
-                break
 
             downsample_input = current_array
             if not _chunk_grid_preserves_downsample_alignment(current_array.chunks):
@@ -249,8 +240,15 @@ def _write_ome_zarr_group(
             current_layout = (next_chunks, next_subchunks)
 
     ome_datasets: list[OMEDataset] = []
+    factors = [1] * ndim
     for level in range(len(level_specs)):
-        scale = VectorScale(type="scale", scale=[float(2**level)] * ndim)
+        if level > 0:
+            # Downsampling leaves size-1 axes unchanged.
+            previous_shape = level_specs[level - 1].shape
+            factors = [
+                f * min(2, s) for f, s in zip(factors, previous_shape, strict=True)
+            ]
+        scale = VectorScale(type="scale", scale=[float(f) for f in factors])
         transforms: tuple[VectorScale] | tuple[VectorScale, VectorTranslation]
         # Strided samples keep the first voxel of each 2x block, so they stay
         # aligned with level 0. Mean and mode represent the whole block, so
@@ -260,7 +258,7 @@ def _write_ome_zarr_group(
                 scale,
                 VectorTranslation(
                     type="translation",
-                    translation=[float((2**level - 1) / 2)] * ndim,
+                    translation=[(f - 1) / 2 for f in factors],
                 ),
             )
         else:

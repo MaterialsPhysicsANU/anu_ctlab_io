@@ -23,10 +23,6 @@ _DOWNSAMPLE_SLAB_ELEMENTS = 2**24
 _DOWNSAMPLE_READ_ELEMENTS = 2**28
 
 
-def _can_downsample_shape_by_two(shape: ChunkShape) -> bool:
-    return all(axis_size >= 2 for axis_size in shape)
-
-
 def _chunk_grid_preserves_downsample_alignment(
     chunks: tuple[tuple[int, ...], ...],
 ) -> bool:
