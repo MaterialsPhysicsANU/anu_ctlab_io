@@ -24,6 +24,7 @@ _ZARR_ONLY_KWARGS = frozenset(
         "input_aligned_chunks",
         "multiscale",
         "downsample_method",
+        "slice_thumbnails",
     }
 )
 

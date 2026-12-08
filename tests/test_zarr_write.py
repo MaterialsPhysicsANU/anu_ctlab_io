@@ -8,6 +8,7 @@ import pytest
 
 try:
     from dask.array.core import PerformanceWarning
+    from PIL import Image
 
     import anu_ctlab_io.zarr
     from anu_ctlab_io.zarr import OMEZarrVersion, _layout, _multiscale
@@ -1363,6 +1364,121 @@ def test_size_parameters_and_explicit_shapes(_make_dataset):
 
         loaded_dataset = anu_ctlab_io.Dataset.from_path(output_path)
         assert np.array_equal(loaded_dataset.data.compute(), data.compute())
+
+
+@pytest.mark.parametrize("ome_zarr_version", [OMEZarrVersion.v05, None])
+def test_write_slice_thumbnails(_make_dataset, tmp_path, ome_zarr_version):
+    import zarr
+
+    shape = (5, 7, 9)
+    data = np.arange(np.prod(shape), dtype=np.float32).reshape(shape)
+    data[0, 0, 0] = 1_000_000  # Outside all three middle slices.
+    dataset, _ = _make_dataset(shape, data=data, dtype=np.float32, datatype=None)
+    output_path = tmp_path / "images.zarr"
+
+    anu_ctlab_io.zarr.dataset_to_zarr(
+        dataset, output_path, ome_zarr_version=ome_zarr_version
+    )
+
+    attrs = dict(zarr.open(output_path, zarr_format=3).attrs)
+    assert [c["uuid"] for c in attrs["zarr_conventions"]] == [
+        "49326c01-1180-4743-b15f-f7157038a6ab",
+        "38a1d2ca-5f40-4ee2-b4d5-5e87bfeb7549",
+    ]
+    planes = {
+        "xy": data[shape[0] // 2, :, :],
+        "xz": data[:, shape[1] // 2, :],
+        "yz": data[:, :, shape[2] // 2],
+    }
+    lower, upper = np.percentile(
+        np.concatenate([p.ravel() for p in planes.values()]), (1.0, 99.0)
+    )
+    entries = {entry["uri"]: entry for entry in attrs["thumbnails"]}
+    assert len(entries) == 3
+    for plane_name, plane in planes.items():
+        uri = f"thumbnails/middle_{plane_name}_{plane.shape[1]}x{plane.shape[0]}.jpg"
+        assert entries[uri]["path"] == uri
+        assert entries[uri]["attributes"]["lower_value"] == pytest.approx(lower)
+        assert entries[uri]["attributes"]["upper_value"] == pytest.approx(upper)
+        with Image.open(output_path / uri) as thumbnail:
+            assert thumbnail.mode == "L"
+            assert thumbnail.size == (plane.shape[1], plane.shape[0])
+
+
+def test_write_full_slice_thumbnails(_make_dataset, tmp_path):
+    dataset, _ = _make_dataset((3, 4, 600), datatype=None)
+    output_path = tmp_path / "resized.zarr"
+
+    anu_ctlab_io.zarr.dataset_to_zarr(dataset, output_path, slice_thumbnails="full")
+
+    with Image.open(output_path / "thumbnails/middle_xy_600x4.jpg") as full:
+        assert full.size == (600, 4)
+    with Image.open(output_path / "thumbnails/middle_xy_512x3.jpg") as thumbnail:
+        assert thumbnail.size == (512, 3)
+
+
+def test_write_thumbnails_excludes_invalid_values(tmp_path):
+    import zarr
+
+    shape = (3, 4, 5)
+    data = np.arange(np.prod(shape), dtype=np.float32).reshape(shape)
+    data[shape[0] // 2, 0, 0] = np.nan
+    data[shape[0] // 2, 0, 1] = anu_ctlab_io.DataType.TOMO_FLOAT.mask_value
+    dataset = anu_ctlab_io.Dataset(
+        da.from_array(data),
+        dimension_names=("z", "y", "x"),
+        voxel_unit=anu_ctlab_io.VoxelUnit.MM,
+        voxel_size=(1.0, 1.0, 1.0),
+        datatype=anu_ctlab_io.DataType.TOMO_FLOAT,
+    )
+    output_path = tmp_path / "invalid.zarr"
+
+    anu_ctlab_io.zarr.dataset_to_zarr(dataset, output_path, ome_zarr_version=None)
+
+    uri = "thumbnails/middle_xy_5x4.jpg"
+    entries = {e["uri"]: e for e in zarr.open_array(output_path).attrs["thumbnails"]}
+    assert entries[uri]["attributes"]["upper_value"] < 100
+    with Image.open(output_path / uri) as image:
+        assert np.asarray(image)[0, :2].max() < 10
+
+
+def test_write_2d_dataset_skips_thumbnails(tmp_path):
+    import zarr
+
+    dataset = anu_ctlab_io.Dataset(
+        da.zeros((4, 5)),
+        dimension_names=("y", "x"),
+        voxel_unit=anu_ctlab_io.VoxelUnit.MM,
+        voxel_size=(1.0, 1.0),
+    )
+    output_path = tmp_path / "plane.zarr"
+
+    anu_ctlab_io.zarr.dataset_to_zarr(dataset, output_path)
+
+    assert "thumbnails" not in zarr.open(output_path, zarr_format=3).attrs
+    assert not (output_path / "thumbnails").exists()
+
+
+def test_invalid_slice_thumbnail_mode(_make_dataset, tmp_path):
+    dataset, _ = _make_dataset((3, 4, 5))
+
+    with pytest.raises(ValueError, match="slice_thumbnails must be"):
+        anu_ctlab_io.zarr.dataset_to_zarr(
+            dataset, tmp_path / "invalid.zarr", slice_thumbnails="invalid"
+        )
+
+
+def test_write_slice_thumbnails_compute_false(_make_dataset, tmp_path):
+    import zarr
+
+    dataset, _ = _make_dataset((3, 4, 5), datatype=None)
+    output_path = tmp_path / "lazy_thumbnails.zarr"
+
+    task = anu_ctlab_io.zarr.dataset_to_zarr(dataset, output_path, compute=False)
+
+    assert "thumbnails" not in zarr.open_group(output_path).attrs
+    task.compute()
+    assert len(zarr.open_group(output_path).attrs["thumbnails"]) == 3
 
 
 def test_read_plain_zarr_array_without_mango():
