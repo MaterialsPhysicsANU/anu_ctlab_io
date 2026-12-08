@@ -139,8 +139,6 @@ def _write_ome_zarr_group(
     if not str(path).endswith(".zarr"):
         path = Path(str(path) + ".zarr")
 
-    root = zarr.create_group(path, overwrite=True)
-
     ndim = data_array.ndim
     dimension_names = (
         dataset.dimension_names[:ndim]
@@ -281,7 +279,8 @@ def _write_ome_zarr_group(
         coordinateTransformations=(scale_transform,),
     )
 
-    # Set OME attributes on root group
+    # Only touch the disk once the layout is validated, so a bad layout keeps an existing store.
+    root = zarr.create_group(path, overwrite=True)
     root.attrs["ome"] = {
         "version": ome_zarr_version.value,
         "multiscales": [ome_multiscale.model_dump(mode="json")],

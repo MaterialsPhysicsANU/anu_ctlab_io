@@ -253,17 +253,22 @@ def test_multiscale_stops_on_lower_level_layout_incompatibility(
 
 
 def test_multiscale_level_zero_layout_incompatibility_raises(_make_dataset, tmp_path):
-    """Level 0 keeps raising for explicit layouts incompatible with the input grid."""
-    dataset, _ = _make_dataset((8, 8, 8), chunks=(4, 4, 4))
+    """An incompatible level 0 layout raises before overwriting an existing store."""
+    dataset, data = _make_dataset((8, 8, 8), chunks=(4, 4, 4))
+    output_path = tmp_path / "existing.zarr"
+    anu_ctlab_io.zarr.dataset_to_zarr(dataset, output_path)
 
     with pytest.raises(ValueError, match="evenly divide"):
         anu_ctlab_io.zarr.dataset_to_zarr(
             dataset,
-            tmp_path / "invalid_level0.zarr",
+            output_path,
             chunks=(3, 3, 3),
             shards=None,
             input_aligned_chunks=True,
         )
+
+    read_dataset = anu_ctlab_io.Dataset.from_path(output_path)
+    assert np.array_equal(read_dataset.data.compute(), data.compute())
 
 
 def test_multiscale_write_uses_source_chunks_until_rechunk_needed(
