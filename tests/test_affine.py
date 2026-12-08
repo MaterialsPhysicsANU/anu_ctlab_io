@@ -48,6 +48,14 @@ def test_from_modified_preserves_the_affine(_make_dataset, rigid_affine):
     assert np.allclose(modified.affine, rigid_affine)
 
 
+def test_from_modified_drops_an_affine_that_no_longer_fits(_make_dataset, rigid_affine):
+    dataset, _ = _make_dataset(SHAPE, affine=rigid_affine)
+    modified = anu_ctlab_io.Dataset.from_modified(
+        dataset, data=dataset.data[0], dimension_names=("y", "x")
+    )
+    assert modified.affine is None
+
+
 # ---------------------------------------------------------------------------------------------
 # Formats that cannot hold an affine
 # ---------------------------------------------------------------------------------------------

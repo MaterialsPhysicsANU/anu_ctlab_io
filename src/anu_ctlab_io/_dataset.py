@@ -464,8 +464,9 @@ class Dataset(AbstractDataset):
         :param dimension_names: New dimension names. If None, uses source's dimension_names.
         :param datatype: New datatype. If None, uses source's datatype.
         :param affine: New coordinate transform, see :any:`Dataset.affine`. If None, uses
-            source's affine. Note this means an affine cannot be cleared with this method;
-            construct a :any:`Dataset` directly to do that.
+            source's affine, unless ``dimension_names`` changes the number of dimensions, as
+            that affine would no longer fit. Note this means an affine cannot otherwise be
+            cleared with this method; construct a :any:`Dataset` directly to do that.
         :param history_entry: History entry to add documenting the modification.
             If provided, a new history entry is added with the given key.
         :param history_key: Key for the history entry. If None and history_entry is provided,
@@ -515,19 +516,20 @@ class Dataset(AbstractDataset):
         if dataset_id_suffix is not None and source._dataset_id is not None:
             new_dataset_id = f"{source._dataset_id}_{dataset_id_suffix}"
 
+        if dimension_names is None:
+            dimension_names = source._dimension_names
+        if affine is None and len(dimension_names) == len(source._dimension_names):
+            affine = source._affine
+
         return cls(
             data=data if data is not None else source._data,
-            dimension_names=(
-                dimension_names
-                if dimension_names is not None
-                else source._dimension_names
-            ),
+            dimension_names=dimension_names,
             voxel_unit=voxel_unit if voxel_unit is not None else source._voxel_unit,
             voxel_size=voxel_size if voxel_size is not None else source._voxel_size,
             datatype=datatype if datatype is not None else source._datatype,
             history=new_history,
             dataset_id=new_dataset_id,
-            affine=affine if affine is not None else source._affine,
+            affine=affine,
         )
 
 
