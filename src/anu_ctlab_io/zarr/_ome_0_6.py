@@ -49,8 +49,11 @@ def _drop_identities_from_sequences(transform: Any) -> None:
     """
     if not isinstance(transform, dict) or transform.get("type") != "sequence":
         return
+    # Leave anything that is not a transform object for validation to reject.
     inner = [
-        t for t in transform.get("transformations") or () if t.get("type") != "identity"
+        t
+        for t in transform.get("transformations") or ()
+        if not isinstance(t, dict) or t.get("type") != "identity"
     ]
     for t in inner:
         _drop_identities_from_sequences(t)
