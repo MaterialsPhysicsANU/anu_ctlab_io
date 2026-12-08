@@ -195,8 +195,7 @@ def _write_ome_zarr_group(
     multiscale: bool,
     downsample_method: DownsampleMethod,
     dimension_separator_threshold: int | None,
-    compute: bool = True,
-) -> Delayed | None:
+) -> Delayed:
     """Write data as an OME-Zarr group, optionally using Zarr v3 sharding.
 
     In Zarr v3 sharding:
@@ -299,7 +298,7 @@ def _write_ome_zarr_group(
         for level, spec in enumerate(level_specs)
     ]
 
-    result = _build_direct_ome_zarr_write(
+    return _build_direct_ome_zarr_write(
         store_data_array,
         path,
         zarr_arrays,
@@ -307,7 +306,3 @@ def _write_ome_zarr_group(
         [spec.layout for spec in level_specs],
         downsample_method,
     )
-    if compute:
-        result.compute()  # type: ignore[no-untyped-call]
-        return None
-    return result
