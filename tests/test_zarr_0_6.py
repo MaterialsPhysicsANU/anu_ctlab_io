@@ -249,6 +249,18 @@ def test_a_sequence_with_an_identity_is_read(_make_dataset):
     assert np.allclose(read.affine, expected)
 
 
+def test_a_malformed_sequence_fails_validation(_make_dataset):
+    from pydantic import ValidationError
+
+    dataset, _ = _make_dataset(SHAPE)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with pytest.raises(ValidationError):
+            _read_with_output_transform(
+                _write(dataset, tmpdir),
+                {"type": "sequence", "transformations": ["scale"]},
+            )
+
+
 def test_a_link_to_a_label_image_is_not_an_output(_make_dataset):
     """A transform into a child labels group's coordinate system does not move this image."""
     dataset, _ = _make_dataset(SHAPE)
