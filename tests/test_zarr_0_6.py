@@ -229,6 +229,26 @@ def test_a_rotation_is_read_as_the_affine(_make_dataset):
     assert np.allclose(read.affine, expected)
 
 
+def test_a_sequence_with_an_identity_is_read(_make_dataset):
+    """Readers MUST parse sequences of identity, scale and translation transforms."""
+    dataset, _ = _make_dataset(SHAPE)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        read = _read_with_output_transform(
+            _write(dataset, tmpdir),
+            {
+                "type": "sequence",
+                "transformations": [
+                    {"type": "identity"},
+                    {"type": "translation", "translation": [1.0, 2.0, 3.0]},
+                ],
+            },
+        )
+
+    expected = np.eye(4)
+    expected[:3, 3] = [1.0, 2.0, 3.0]
+    assert np.allclose(read.affine, expected)
+
+
 def test_transforms_without_an_affine_form_are_rejected(_make_dataset):
     dataset, _ = _make_dataset(SHAPE)
     with tempfile.TemporaryDirectory() as tmpdir:
