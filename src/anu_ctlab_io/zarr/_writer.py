@@ -193,8 +193,7 @@ def dataset_to_zarr(
 
     create_array_kwargs = dict(create_array_kwargs or {})
 
-    # Only OME-Zarr 0.6 has anywhere to put a coordinate transform. Warned here rather than in
-    # the writers so the reported location is the caller, not this module.
+    # Only OME-Zarr 0.6 has anywhere to put a coordinate transform.
     if ome_zarr_version is not OMEZarrVersion.v06:
         warn_if_affine_discarded(
             dataset,
