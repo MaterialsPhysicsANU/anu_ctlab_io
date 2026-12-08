@@ -22,6 +22,8 @@ _ZARR_ONLY_KWARGS = frozenset(
         "create_array_kwargs",
         "dimension_separator_threshold",
         "input_aligned_chunks",
+        "multiscale",
+        "downsample_method",
     }
 )
 
