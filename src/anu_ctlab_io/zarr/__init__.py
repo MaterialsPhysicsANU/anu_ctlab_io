@@ -122,11 +122,10 @@ def _mango_metadata(
 def _dataset_from_ome_0_6_group(path: Path, zg: zarr.Group, **kwargs: Any) -> Dataset:
     """Read an OME-Zarr 0.6 image group."""
     from anu_ctlab_io.zarr._ome_0_6 import (
-        compose_transforms,
-        intrinsic_coordinate_system,
         intrinsic_to_output,
         is_scale_like,
         parse_ome_attrs,
+        transform_to_matrix,
     )
 
     attrs = parse_ome_attrs(zg.attrs["ome"])
@@ -141,7 +140,7 @@ def _dataset_from_ome_0_6_group(path: Path, zg: zarr.Group, **kwargs: Any) -> Da
     data = da.from_zarr(path, component=dataset.path, **kwargs)  # type: ignore[no-untyped-call]
 
     # In 0.6 the axes live on the coordinate systems rather than the multiscale.
-    intrinsic = intrinsic_coordinate_system(multiscale, dataset)
+    intrinsic = multiscale.intrinsic_coordinate_system
 
     if len(intrinsic.axes) != 3:
         raise ValueError(
@@ -156,7 +155,7 @@ def _dataset_from_ome_0_6_group(path: Path, zg: zarr.Group, **kwargs: Any) -> Da
     ndim = len(dimension_names)
     # The dataset transform maps array indices to the intrinsic system, a multiscale-level
     # transform maps that on to an output system. Everything but the scale becomes the affine.
-    index_to_intrinsic = compose_transforms(dataset.coordinateTransformations, ndim)
+    index_to_intrinsic = transform_to_matrix(dataset.coordinateTransformations[0], ndim)
     to_output = intrinsic_to_output(multiscale, intrinsic.name, ndim)
 
     if not is_scale_like(index_to_intrinsic, ndim):

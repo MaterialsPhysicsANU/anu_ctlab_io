@@ -200,28 +200,42 @@ def test_a_dataset_translation_is_folded_into_the_affine(_make_dataset):
     assert np.allclose(read.affine, expected)
 
 
-def test_unsupported_transform_types_are_rejected(_make_dataset):
-    dataset, _ = _make_dataset(SHAPE)
-    with tempfile.TemporaryDirectory() as tmpdir:
-        path = _write(dataset, tmpdir)
+def _read_with_output_transform(path, transform):
+    """Read ``path`` after replacing its multiscale transform with ``transform``."""
 
-        metadata = json.loads((path / "zarr.json").read_text())
-        multiscale = metadata["attributes"]["ome"]["multiscales"][0]
+    def mutate(multiscale):
         multiscale["coordinateSystems"].insert(
             0, dict(multiscale["coordinateSystems"][0], name="physical")
         )
         multiscale["coordinateTransformations"] = [
-            {
-                "type": "rotation",
-                "rotation": [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-                "input": {"name": "intrinsic"},
-                "output": {"name": "physical"},
-            }
+            dict(transform, input={"name": "intrinsic"}, output={"name": "physical"})
         ]
-        (path / "zarr.json").write_text(json.dumps(metadata))
 
-        with pytest.raises(NotImplementedError, match="rotation"):
-            anu_ctlab_io.Dataset.from_path(path)
+    _patch_multiscale(path, mutate)
+    return anu_ctlab_io.Dataset.from_path(path)
+
+
+def test_a_rotation_is_read_as_the_affine(_make_dataset):
+    rotation = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]
+    dataset, _ = _make_dataset(SHAPE)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        read = _read_with_output_transform(
+            _write(dataset, tmpdir), {"type": "rotation", "rotation": rotation}
+        )
+
+    expected = np.eye(4)
+    expected[:3, :3] = rotation
+    assert np.allclose(read.affine, expected)
+
+
+def test_transforms_without_an_affine_form_are_rejected(_make_dataset):
+    dataset, _ = _make_dataset(SHAPE)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = _write(dataset, tmpdir)
+        with pytest.raises(NotImplementedError, match="displacements"):
+            _read_with_output_transform(
+                path, {"type": "displacements", "path": "field"}
+            )
 
 
 def _patch_multiscale(path, mutate):

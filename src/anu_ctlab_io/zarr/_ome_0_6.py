@@ -12,9 +12,7 @@ from ome_zarr_models.v06.coordinate_transforms import (
     CoordinateSystem,
     CoordinateSystemIdentifier,
     Identity,
-    Scale,
-    Sequence,
-    Translation,
+    NoAffineError,
 )
 from ome_zarr_models.v06.image import ImageAttrs
 from ome_zarr_models.v06.multiscales import Dataset as OMEDataset
@@ -44,19 +42,6 @@ def _affine_to_rows(affine: np.ndarray) -> tuple[tuple[float, ...], ...]:
     """The upper ``ndim x (ndim + 1)`` block of a homogeneous matrix, as 0.6 stores it."""
     ndim = affine.shape[0] - 1
     return tuple(tuple(float(v) for v in row) for row in affine[:ndim, :])
-
-
-def _rows_to_affine(rows: Any, ndim: int) -> np.ndarray:
-    """Inverse of :func:`_affine_to_rows`: re-add the implied ``[0, ..., 0, 1]`` row."""
-    matrix = np.eye(ndim + 1, dtype=np.float64)
-    array = np.asarray(rows, dtype=np.float64)
-    if array.shape != (ndim, ndim + 1):
-        raise ValueError(
-            f"Expected an affine of shape {(ndim, ndim + 1)} for {ndim} dimensions, "
-            f"got {array.shape}."
-        )
-    matrix[:ndim, :] = array
-    return matrix
 
 
 def build_ome_attrs(
@@ -107,41 +92,25 @@ def build_ome_attrs(
     multiscale = Multiscale(
         name=name,
         coordinateSystems=tuple(coordinate_systems),
-        datasets=tuple(_level_dataset(level, voxel_size) for level in levels),
+        datasets=tuple(
+            OMEDataset.build(
+                path=level.path,
+                scale=[f * v for f, v in zip(level.scale, voxel_size, strict=True)],
+                translation=None
+                if level.translation is None
+                else [
+                    t * v for t, v in zip(level.translation, voxel_size, strict=True)
+                ],
+                coord_sys_output_name=INTRINSIC_COORDINATE_SYSTEM,
+            )
+            for level in levels
+        ),
         coordinateTransformations=multiscale_transforms or None,
     )
 
     attrs = ImageAttrs(version="0.6", multiscales=[multiscale])
     dumped: dict[str, Any] = attrs.model_dump(mode="json", exclude_none=True)
     return dumped
-
-
-def _level_dataset(level: _OMELevel, voxel_size: tuple[float, ...]) -> OMEDataset:
-    """A pyramid level's dataset, mapping its array indices into the intrinsic system."""
-    scale = Scale(
-        type="scale",
-        scale=tuple(f * v for f, v in zip(level.scale, voxel_size, strict=True)),
-    )
-    source = CoordinateSystemIdentifier(path=level.path)
-    target = CoordinateSystemIdentifier(name=INTRINSIC_COORDINATE_SYSTEM)
-    if level.translation is None:
-        transform: Scale | Sequence = scale.model_copy(
-            update={"input": source, "output": target}
-        )
-    else:
-        translation = tuple(
-            t * v for t, v in zip(level.translation, voxel_size, strict=True)
-        )
-        transform = Sequence(
-            type="sequence",
-            transformations=(
-                scale,
-                Translation(type="translation", translation=translation),
-            ),
-            input=source,
-            output=target,
-        )
-    return OMEDataset(path=level.path, coordinateTransformations=(transform,))
 
 
 def parse_ome_attrs(ome: Any) -> ImageAttrs:
@@ -161,26 +130,6 @@ def is_scale_like(matrix: np.ndarray, ndim: int) -> bool:
     """Whether a homogeneous matrix is a diagonal scale, optionally with a translation."""
     linear = matrix[:ndim, :ndim]
     return bool(np.allclose(linear, np.diag(np.diagonal(linear))))
-
-
-def intrinsic_coordinate_system(multiscale: Any, dataset: Any) -> Any:
-    """The coordinate system a dataset's transform maps into.
-
-    :raises ValueError: If the dataset transform names a system the multiscale does not declare.
-    """
-    coordinate_systems = multiscale.coordinateSystems
-    transforms = dataset.coordinateTransformations
-    name = _endpoint_name(transforms[-1].output) if transforms else None
-
-    for coordinate_system in coordinate_systems:
-        if coordinate_system.name == name:
-            return coordinate_system
-
-    declared = tuple(system.name for system in coordinate_systems)
-    raise ValueError(
-        f"The dataset coordinateTransformations of the provided zarr map into a coordinate "
-        f"system {name!r}, which is not among the declared coordinateSystems {declared}."
-    ) from None
 
 
 def intrinsic_to_output(multiscale: Any, intrinsic_name: Any, ndim: int) -> np.ndarray:
@@ -212,45 +161,18 @@ def intrinsic_to_output(multiscale: Any, intrinsic_name: Any, ndim: int) -> np.n
 
 
 def transform_to_matrix(transform: Any, ndim: int) -> np.ndarray:
-    """Convert a single 0.6 transform to a homogeneous matrix.
+    """Convert a single OME-Zarr 0.6 transform to an ``(ndim + 1, ndim + 1)`` homogeneous matrix.
 
-    A ``sequence`` is composed in list order, so ``[A, B]`` means ``B @ A`` — transforms are
-    applied first-to-last, which is the matrix product in the opposite order.
-
-    :param transform: One of the transform models from :py:mod:`ome_zarr_models.v06`.
-    :param ndim: Number of spatial dimensions.
-    :return: An ``(ndim + 1, ndim + 1)`` homogeneous matrix.
-    :raises NotImplementedError: For 0.6 transform types this library cannot represent.
+    :raises NotImplementedError: For transforms with no affine form, such as displacement fields.
     """
     matrix = np.eye(ndim + 1, dtype=np.float64)
+    # ome-zarr-models raises for an identity because it has no dimensionality.
     if isinstance(transform, Identity):
         return matrix
-    if isinstance(transform, Scale):
-        matrix[:ndim, :ndim] = np.diag(np.asarray(transform.scale, dtype=np.float64))
-        return matrix
-    if isinstance(transform, Translation):
-        matrix[:ndim, ndim] = np.asarray(transform.translation, dtype=np.float64)
-        return matrix
-    if isinstance(transform, Affine):
-        if transform.affine is None:
-            raise NotImplementedError(
-                "Affine transforms stored by path are not supported, only inline matrices."
-            )
-        return _rows_to_affine(transform.affine, ndim)
-    if isinstance(transform, Sequence):
-        composed = np.eye(ndim + 1, dtype=np.float64)
-        for inner in transform.transformations:
-            composed = transform_to_matrix(inner, ndim) @ composed
-        return composed
-    raise NotImplementedError(
-        f"OME-Zarr coordinate transform type {getattr(transform, 'type', type(transform))!r} "
-        f"is not supported."
-    )
-
-
-def compose_transforms(transforms: Any, ndim: int) -> np.ndarray:
-    """Compose transforms applied in list order into one matrix; identity if there are none."""
-    composed = np.eye(ndim + 1, dtype=np.float64)
-    for transform in transforms or ():
-        composed = transform_to_matrix(transform, ndim) @ composed
-    return composed
+    try:
+        matrix[:ndim, :] = transform.as_affine().affine_matrix
+    except NoAffineError:
+        raise NotImplementedError(
+            f"OME-Zarr coordinate transform type {transform.type!r} is not supported."
+        ) from None
+    return matrix
