@@ -193,9 +193,7 @@ def intrinsic_to_output(multiscale: Any, intrinsic_name: Any, ndim: int) -> np.n
             _endpoint_name(transform.input),
             _endpoint_name(transform.output),
         )
-        # The spec requires an `input`, but the models leave it optional; a transform declaring
-        # none is under-specified rather than pointing elsewhere, so keep it.
-        if source in (intrinsic_name, None):
+        if source == intrinsic_name:
             outward.append((target, transform))
         elif target == intrinsic_name:
             inward.append((source, transform))
