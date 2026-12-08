@@ -1,6 +1,7 @@
 """Create and write OME-Zarr groups."""
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 from math import prod
@@ -53,6 +54,77 @@ class _OMELevelSpec:
     @property
     def layout(self) -> tuple[ChunkShape, ChunkShape | None]:
         return self.chunks, self.subchunks
+
+
+@dataclass(frozen=True)
+class _OMELevel:
+    """A pyramid level in level-0 voxel units, independent of the OME-Zarr version."""
+
+    path: str
+    scale: tuple[float, ...]
+    # None when the level's voxels start at level-0 voxel centres.
+    translation: tuple[float, ...] | None
+
+
+def _ome_levels(
+    level_shapes: Sequence[ChunkShape], downsample_method: DownsampleMethod
+) -> list[_OMELevel]:
+    ndim = len(level_shapes[0])
+    levels = [_OMELevel("0", (1.0,) * ndim, None)]
+    factors = [1] * ndim
+    for level, previous_shape in enumerate(level_shapes[:-1], start=1):
+        # Downsampling leaves size-1 axes unchanged.
+        factors = [f * min(2, s) for f, s in zip(factors, previous_shape, strict=True)]
+        # Strided samples keep the first voxel of each block, so they stay aligned
+        # with level 0. Mean and mode summarise the whole block, so they sit at
+        # its centre.
+        translation = (
+            None
+            if downsample_method == "strided"
+            else tuple((f - 1) / 2 for f in factors)
+        )
+        levels.append(
+            _OMELevel(str(level), tuple(float(f) for f in factors), translation)
+        )
+    return levels
+
+
+def _build_ome_attrs(
+    dataset: Dataset,
+    dimension_names: tuple[str, ...],
+    ome_zarr_version: OMEZarrVersion,
+    levels: Sequence[_OMELevel],
+) -> dict[str, Any]:
+    """Build the ``ome`` group attribute; 0.5 puts the voxel size on the multiscale."""
+    datasets = []
+    for level in levels:
+        scale = VectorScale(type="scale", scale=list(level.scale))
+        transforms: tuple[VectorScale] | tuple[VectorScale, VectorTranslation] = (
+            (scale,)
+            if level.translation is None
+            else (
+                scale,
+                VectorTranslation(
+                    type="translation", translation=list(level.translation)
+                ),
+            )
+        )
+        datasets.append(
+            OMEDataset(path=level.path, coordinateTransformations=transforms)
+        )
+    unit = dataset.voxel_unit.to_full_name()
+    multiscale = Multiscale(
+        name="",
+        axes=[Axis(name=name, type="space", unit=unit) for name in dimension_names],
+        datasets=tuple(datasets),
+        coordinateTransformations=(
+            VectorScale(type="scale", scale=[float(v) for v in dataset.voxel_size]),
+        ),
+    )
+    return {
+        "version": ome_zarr_version.value,
+        "multiscales": [multiscale.model_dump(mode="json")],
+    }
 
 
 def _resolve_ome_level_layout(
@@ -137,13 +209,6 @@ def _write_ome_zarr_group(
     ndim = data_array.ndim
     dimension_names = dataset.dimension_names[:ndim]
 
-    axes = [
-        Axis(name=name, type="space", unit=dataset.voxel_unit.to_full_name())
-        for name in dimension_names
-    ]
-
-    voxel_size_list = [float(v) for v in dataset.voxel_size]
-    scale_transform = VectorScale(type="scale", scale=voxel_size_list)
     level_chunks, level_subchunks = _resolve_zarr_layout(
         shape=data_array.shape,
         chunks=chunks,
@@ -206,50 +271,14 @@ def _write_ome_zarr_group(
             level_0_store_unit,
         )
 
-    ome_datasets: list[OMEDataset] = []
-    factors = [1] * ndim
-    for level in range(len(level_specs)):
-        if level > 0:
-            # Downsampling leaves size-1 axes unchanged.
-            previous_shape = level_specs[level - 1].shape
-            factors = [
-                f * min(2, s) for f, s in zip(factors, previous_shape, strict=True)
-            ]
-        scale = VectorScale(type="scale", scale=[float(f) for f in factors])
-        transforms: tuple[VectorScale] | tuple[VectorScale, VectorTranslation]
-        # Strided samples keep the first voxel of each 2x block, so they stay
-        # aligned with level 0. Mean and mode represent the whole block, so
-        # they shift to its centre.
-        if level > 0 and downsample_method != "strided":
-            transforms = (
-                scale,
-                VectorTranslation(
-                    type="translation",
-                    translation=[(f - 1) / 2 for f in factors],
-                ),
-            )
-        else:
-            transforms = (scale,)
-        ome_datasets.append(
-            OMEDataset(
-                path=str(level),
-                coordinateTransformations=transforms,
-            )
-        )
-
-    ome_multiscale = Multiscale(
-        name="",
-        axes=axes,
-        datasets=tuple(ome_datasets),
-        coordinateTransformations=(scale_transform,),
-    )
-
     # Only touch the disk once the layout is validated, so a bad layout keeps an existing store.
     root = zarr.create_group(path, overwrite=True)
-    root.attrs["ome"] = {
-        "version": ome_zarr_version.value,
-        "multiscales": [ome_multiscale.model_dump(mode="json")],
-    }
+    root.attrs["ome"] = _build_ome_attrs(
+        dataset,
+        dimension_names,
+        ome_zarr_version,
+        _ome_levels([spec.shape for spec in level_specs], downsample_method),
+    )
 
     if mango_attrs:
         root.attrs["mango"] = mango_attrs
