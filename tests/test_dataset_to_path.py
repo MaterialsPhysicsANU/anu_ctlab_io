@@ -1,8 +1,12 @@
+import inspect
 import tempfile
 from pathlib import Path
 
 import numpy as np
 import pytest
+import xarray as xr
+
+from anu_ctlab_io._dataset import _ZARR_ONLY_KWARGS
 
 try:
     import anu_ctlab_io.netcdf
@@ -146,3 +150,18 @@ def test_to_path_split_with_nc_extension(_make_dataset):
         read_dataset = anu_ctlab_io.Dataset.from_path(expected_dir, parse_history=False)
         assert read_dataset.data.shape == shape
         assert np.array_equal(read_dataset.data.compute(), data.compute())
+
+
+def test_to_path_netcdf_ignores_zarr_options(_make_dataset, tmp_path):
+    dataset, _ = _make_dataset((2, 2, 2))
+    path = tmp_path / "tomo_output.nc"
+    dataset.to_path(path, shards=None, input_aligned_chunks=True)
+    with xr.open_dataset(path, engine="h5netcdf") as written:
+        assert not {"shards", "input_aligned_chunks"} & written.attrs.keys()
+
+
+def test_zarr_only_kwargs_match_zarr_writer():
+    zarr_writer = pytest.importorskip("anu_ctlab_io.zarr._writer")
+    zarr_params = inspect.signature(zarr_writer.dataset_to_zarr).parameters
+    netcdf_params = inspect.signature(anu_ctlab_io.netcdf.dataset_to_netcdf).parameters
+    assert _ZARR_ONLY_KWARGS == zarr_params.keys() - netcdf_params.keys()

@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Fix netCDF writing with boolean dataset attributes
+- Fix `Dataset.to_path` writing Zarr-only options (e.g. `shards`, `chunks`) as netCDF attributes
 
 ### Deprecated
 
