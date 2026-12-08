@@ -214,6 +214,32 @@ def test_ome_zarr_multiscale_metadata_transforms(
         assert datasets[level]["coordinateTransformations"] == expected
 
 
+def test_multiscale_keeps_downsampling_after_an_axis_reaches_one(
+    _make_dataset, tmp_path
+):
+    """Size-1 axes stay at scale 1 while the other axes keep halving."""
+    import zarr
+
+    dataset, _ = _make_dataset((2, 16, 16), chunks=(2, 8, 8))
+    output_path = tmp_path / "thin.zarr"
+
+    anu_ctlab_io.zarr.dataset_to_zarr(
+        dataset, output_path, chunks=(1, 2, 2), shards=None, downsample_method="mean"
+    )
+
+    root = zarr.open_group(output_path, mode="r")
+    shapes = [root[str(level)].shape for level in range(4)]
+    assert shapes == [(2, 16, 16), (1, 8, 8), (1, 4, 4), (1, 2, 2)]
+    datasets = root.attrs["ome"]["multiscales"][0]["datasets"]
+    assert [d["coordinateTransformations"] for d in datasets[1:]] == [
+        [
+            {"type": "scale", "scale": [2.0, 2 * xy, 2 * xy]},
+            {"type": "translation", "translation": [0.5, xy - 0.5, xy - 0.5]},
+        ]
+        for xy in (1.0, 2.0, 4.0)
+    ]
+
+
 def test_plain_zarr_output_remains_single_scale(_make_dataset, tmp_path):
     """Plain Zarr output is still a single array."""
     import zarr
