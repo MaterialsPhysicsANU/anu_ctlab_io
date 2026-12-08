@@ -11,6 +11,20 @@ from anu_ctlab_io._datatype import DataType, StorageDType
 from anu_ctlab_io._parse_history import History, HistoryValue
 from anu_ctlab_io._voxel_properties import VoxelUnit
 
+# dataset_to_netcdf would write these dataset_to_zarr options as attributes.
+_ZARR_ONLY_KWARGS = frozenset(
+    {
+        "ome_zarr_version",
+        "max_shard_size_mb",
+        "chunk_size_mb",
+        "chunks",
+        "shards",
+        "create_array_kwargs",
+        "dimension_separator_threshold",
+        "input_aligned_chunks",
+    }
+)
+
 
 class AbstractDataset(ABC):
     @classmethod
@@ -213,7 +227,10 @@ class Dataset(AbstractDataset):
                 from anu_ctlab_io.netcdf import dataset_to_netcdf
             except ImportError as e:
                 self._raise_missing_extra("anu_ctlab_io.netcdf", "netcdf", e)
-            return dataset_to_netcdf(self, path, compute=compute, **kwargs)
+            netcdf_kwargs = {
+                k: v for k, v in kwargs.items() if k not in _ZARR_ONLY_KWARGS
+            }
+            return dataset_to_netcdf(self, path, compute=compute, **netcdf_kwargs)
 
         def _to_zarr() -> Delayed | None:
             try:
