@@ -1481,6 +1481,21 @@ def test_write_slice_thumbnails_compute_false(_make_dataset, tmp_path):
     assert len(zarr.open_group(output_path).attrs["thumbnails"]) == 3
 
 
+@pytest.mark.parametrize("version", list(OMEZarrVersion))
+def test_voxel_unit_axes_have_no_unit(_make_dataset, tmp_path, version):
+    """ "voxel" is not a UDUNITS-2 unit, so OME-Zarr axes leave the unit out."""
+    dataset, _ = _make_dataset((3, 4, 5), voxel_unit=anu_ctlab_io.VoxelUnit.VOXEL)
+
+    anu_ctlab_io.zarr.dataset_to_zarr(
+        dataset, tmp_path / "voxels.zarr", ome_zarr_version=version
+    )
+
+    zarr_json = (tmp_path / "voxels.zarr" / "zarr.json").read_text()
+    assert '"unit"' not in zarr_json
+    read = anu_ctlab_io.Dataset.from_path(tmp_path / "voxels.zarr")
+    assert read.voxel_unit == anu_ctlab_io.VoxelUnit.VOXEL
+
+
 def test_read_plain_zarr_array_without_mango():
     """Test reading a plain Zarr v3 array without mango attributes."""
     import zarr
