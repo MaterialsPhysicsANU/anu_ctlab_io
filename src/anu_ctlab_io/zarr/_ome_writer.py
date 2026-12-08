@@ -9,6 +9,7 @@ from typing import Any
 
 import dask.array as da
 import zarr
+from dask.array.core import normalize_chunks
 from dask.delayed import Delayed
 from ome_zarr_models.v05.axes import Axis
 from ome_zarr_models.v05.coordinate_transformations import (
@@ -27,11 +28,10 @@ from anu_ctlab_io.zarr._layout import (
 )
 from anu_ctlab_io.zarr._multiscale import (
     DownsampleMethod,
-    _array_fits_in_store_unit,
     _build_direct_ome_zarr_write,
     _chunk_grid_preserves_downsample_alignment,
     _disable_single_subchunk_sharding,
-    _downsample_array_by_two,
+    _downsampled_chunks,
     _downsampled_shape,
     _safe_downsample_rechunk_shape,
 )
@@ -59,7 +59,7 @@ class _OMELevelSpec:
 def _resolve_ome_level_layout(
     *,
     level_shape: ChunkShape,
-    level_array: da.Array,
+    chunk_grid: tuple[tuple[int, ...], ...],
     chunks: ChunkSpec,
     subchunks: ChunkSpec | None,
     rechunk_before_store: bool,
@@ -79,7 +79,7 @@ def _resolve_ome_level_layout(
                 shape=level_shape,
                 chunks=preferred_chunks,
                 subchunks=subchunks,
-                aligned_chunks=level_array.chunks,
+                aligned_chunks=chunk_grid,
             )
         except ValueError:
             logger.debug(
@@ -94,7 +94,7 @@ def _resolve_ome_level_layout(
             shape=level_shape,
             chunks=chunks,
             subchunks=subchunks,
-            aligned_chunks=level_array.chunks,
+            aligned_chunks=chunk_grid,
         )
     except ValueError:
         logger.debug(
@@ -185,59 +185,34 @@ def _write_ome_zarr_group(
     level_0_store_unit = level_subchunks or level_chunks
     level_0_store_unit_elements = prod(level_0_store_unit)
     if multiscale:
-        current_array = data_array
+        # Only chunk grids are planned here; _build_direct_ome_zarr_write does the writes.
+        current_shape, current_chunks = data_array.shape, data_array.chunks
         current_layout = (level_chunks, level_subchunks)
-        while True:
-            current_shape = current_array.shape
-            if _array_fits_in_store_unit(current_shape, level_0_store_unit_elements):
-                logger.debug(
-                    "Stopping OME-Zarr pyramid at level %s because shape=%s fits "
-                    "within one level-0 storage unit=%s.",
-                    len(level_specs) - 1,
+        while prod(current_shape) > level_0_store_unit_elements:
+            if not _chunk_grid_preserves_downsample_alignment(current_chunks):
+                current_chunks = normalize_chunks(  # type: ignore[no-untyped-call]
+                    _safe_downsample_rechunk_shape(current_shape, current_layout[0]),
                     current_shape,
-                    level_0_store_unit,
                 )
-                break
-
-            downsample_input = current_array
-            if not _chunk_grid_preserves_downsample_alignment(current_array.chunks):
-                rechunk_shape = _safe_downsample_rechunk_shape(
-                    current_shape,
-                    current_layout[0],
-                )
-                logger.debug(
-                    "Rechunking OME-Zarr level %s before downsampling: "
-                    "source_chunks=%s, rechunk_shape=%s",
-                    len(level_specs) - 1,
-                    current_array.chunks,
-                    rechunk_shape,
-                )
-                if (
-                    rechunk_before_store
-                    and current_array is data_array
-                    and rechunk_shape == level_chunks
-                ):
-                    downsample_input = store_data_array
-                else:
-                    downsample_input = current_array.rechunk(  # type: ignore[no-untyped-call]
-                        rechunk_shape
-                    )
-
-            next_array = _downsample_array_by_two(downsample_input, downsample_method)
+            current_chunks = _downsampled_chunks(current_chunks)
             next_shape = _downsampled_shape(current_shape)
-            preferred_next_chunks = _downsampled_shape(current_layout[0])
-            next_chunks, next_subchunks = _resolve_ome_level_layout(
+            current_layout = _resolve_ome_level_layout(
                 level_shape=next_shape,
-                level_array=next_array,
+                chunk_grid=current_chunks,
                 chunks=chunks,
                 subchunks=subchunks,
                 rechunk_before_store=rechunk_before_store,
-                preferred_chunks=preferred_next_chunks,
+                preferred_chunks=_downsampled_shape(current_layout[0]),
             )
-
-            level_specs.append(_OMELevelSpec(next_shape, next_chunks, next_subchunks))
-            current_array = next_array
-            current_layout = (next_chunks, next_subchunks)
+            level_specs.append(_OMELevelSpec(next_shape, *current_layout))
+            current_shape = next_shape
+        logger.debug(
+            "Stopping OME-Zarr pyramid at level %s because shape=%s fits "
+            "within one level-0 storage unit=%s.",
+            len(level_specs) - 1,
+            current_shape,
+            level_0_store_unit,
+        )
 
     ome_datasets: list[OMEDataset] = []
     factors = [1] * ndim
