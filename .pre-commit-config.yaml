@@ -40,8 +40,8 @@ repos:
           - lark
           - zarr
           # Must track the floor in pyproject.toml: OME-Zarr 0.6 support lives in the `v06`
-          # package, which only exists from 1.8.0rc2.
-          - ome-zarr-models>=1.8.0rc2
+          # package, which only exists from 1.8.0.
+          - ome-zarr-models>=1.8.0
           - dask
           - deprecation
   - repo: https://github.com/adamchainz/blacken-docs

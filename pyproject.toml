@@ -40,9 +40,8 @@ netcdf = [
 ]
 zarr = [
     "zarr>=3.1.1",
-    # 1.8.0rc2 is the first release carrying RFC-5 / OME-Zarr 0.6 models (the public `v06`
-    # package). Until 1.8.0 final, resolving this needs prereleases allowed - see [tool.uv].
-    "ome-zarr-models>=1.8.0rc2",
+    # 1.8.0 is the first release with OME-Zarr 0.6 models (the `v06` package).
+    "ome-zarr-models>=1.8.0",
     "pillow>=11.0",
 ]
 all = [
@@ -72,10 +71,6 @@ docs = [
     "sphinx-autodoc-typehints>=3.2.0",
     "sphinx-autoapi>=3.6.0",
 ]
-
-[tool.uv]
-# ome-zarr-models 1.8.0 is still in prerelease and is the only version with OME-Zarr 0.6 support.
-prerelease = "allow"
 
 [tool.uv.workspace]
 members = [".", "cli"]
