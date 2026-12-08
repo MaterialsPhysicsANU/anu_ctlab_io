@@ -105,6 +105,15 @@ def test_writing_an_affine_to_a_plain_array_warns(_make_dataset, rigid_affine):
 
 
 @pytest.mark.skipif(not _HAS_ZARR, reason="Requires 'zarr' extra")
+def test_the_warning_points_at_the_callers_line(_make_dataset, rigid_affine):
+    dataset, _ = _make_dataset(SHAPE, affine=rigid_affine)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with pytest.warns(anu_ctlab_io.TransformNotRepresentableWarning) as record:
+            dataset.to_path(Path(tmpdir) / "out.zarr", ome_zarr_version=None)
+    assert record[0].filename == __file__
+
+
+@pytest.mark.skipif(not _HAS_ZARR, reason="Requires 'zarr' extra")
 @pytest.mark.parametrize("version", ["0.5", "0.6"])
 def test_writing_without_an_affine_does_not_warn(_make_dataset, version):
     """The warning must be about losing something, not about the format."""
