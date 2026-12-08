@@ -4,9 +4,10 @@ import logging
 import warnings
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from dask.delayed import Delayed
+import zarr
+from dask.delayed import Delayed, delayed
 
 from anu_ctlab_io._dataset import Dataset
 from anu_ctlab_io._datatype import DataType
@@ -18,6 +19,7 @@ from anu_ctlab_io.zarr._layout import (
 )
 from anu_ctlab_io.zarr._multiscale import DownsampleMethod
 from anu_ctlab_io.zarr._ome_writer import OMEZarrVersion, _write_ome_zarr_group
+from anu_ctlab_io.zarr._thumbnails import _has_xyz_planes, _write_thumbnails_task
 
 __all__ = ["OMEZarrVersion", "dataset_to_zarr"]
 
@@ -41,6 +43,7 @@ def dataset_to_zarr(
     input_aligned_chunks: bool = False,
     multiscale: bool = True,
     downsample_method: DownsampleMethod = "strided",
+    slice_thumbnails: bool | Literal["full"] = True,
     compute: bool = True,
     **extra_attrs: Any,
 ) -> Delayed | None:
@@ -96,6 +99,9 @@ def dataset_to_zarr(
         ``"strided"`` (default) takes every second voxel without averaging.
         ``"mean"`` averages each 2x block.
         ``"mode"`` chooses the smallest value when a block has tied modes.
+    :param slice_thumbnails: Generate middle-plane JPEG thumbnails. Set to ``"full"``
+        to also generate full-resolution slices, or ``False`` to disable generation.
+        Datasets that are not 3D with ``x``, ``y`` and ``z`` dimensions get none.
     :param compute: If ``True`` (default), compute immediately. If ``False``, return
         a :any:`dask.delayed.Delayed` for deferred execution.
     :param extra_attrs: Additional attributes to include in mango metadata.
@@ -136,6 +142,10 @@ def dataset_to_zarr(
         raise ValueError(
             "downsample_method must be one of 'strided', 'mean', or 'mode'. "
             f"Got {downsample_method!r}."
+        )
+    if slice_thumbnails not in (True, False, "full"):
+        raise ValueError(
+            f"slice_thumbnails must be False, True, or 'full'. Got {slice_thumbnails!r}."
         )
 
     # Generate dataset_id if not provided
@@ -225,6 +235,15 @@ def dataset_to_zarr(
             rechunk_before_store=not input_aligned_chunks,
         )
 
+    if slice_thumbnails and _has_xyz_planes(data_array, dataset):
+        # The writers create the group or array eagerly, so the node exists already.
+        thumbnails = _write_thumbnails_task(
+            zarr.open(path, zarr_format=3),
+            data_array,
+            dataset,
+            include_full=slice_thumbnails == "full",
+        )
+        write = delayed(lambda *_: None)(write, thumbnails)
     if compute:
         write.compute()  # type: ignore[no-untyped-call]
         return None
