@@ -1,5 +1,6 @@
 """Resolve Zarr chunk and shard layouts."""
 
+from itertools import product
 from math import log2, prod
 from typing import Literal
 
@@ -274,69 +275,29 @@ def _best_divisor_subchunk_shape(
     write_shape: ChunkShape,
     target_elements: int,
 ) -> ChunkShape:
-    if isinstance(target_elements, bool) or target_elements <= 0:
-        raise ValueError(f"elements must be a positive integer. Got {target_elements}.")
-
+    """Pick the divisor shape of ``write_shape`` closest to the target and most cubic."""
     active_axes = _balanced_shape_axes(shape)
-    target_elements = min(
-        _effective_target_elements(shape, target_elements), prod(write_shape)
-    )
-    best_score: tuple[float, float, float, int, ChunkShape] | None = None
-    for candidate in _divisor_shape_candidates(write_shape):
-        candidate_elements = prod(candidate)
-        target_score = abs(log2(candidate_elements / target_elements))
+    edge = _power_of_two_edge(target_elements, len(active_axes))
+    target = min(edge ** len(active_axes), prod(write_shape))
+
+    def score(candidate: ChunkShape) -> tuple[float, float, float, int]:
+        target_score = abs(log2(prod(candidate) / target))
         active_sizes = [candidate[axis] for axis in active_axes]
         balance_score = log2(max(active_sizes) / min(active_sizes))
-        score = (
+        return (
             target_score + balance_score,
             balance_score,
             target_score,
-            -candidate_elements,
-            candidate,
+            -prod(candidate),
         )
-        if best_score is None or score < best_score:
-            best_score = score
 
-    assert best_score is not None
-    return best_score[-1]
+    divisors = ([d for d in range(1, n + 1) if n % d == 0] for n in write_shape)
+    return min(product(*divisors), key=score)
 
 
 def _balanced_shape_axes(shape: ChunkShape) -> tuple[int, ...]:
     active_axes = tuple(axis for axis, axis_size in enumerate(shape) if axis_size > 1)
     return active_axes or tuple(range(len(shape)))
-
-
-def _effective_target_elements(shape: ChunkShape, target_elements: int) -> int:
-    dimensions = len(_balanced_shape_axes(shape))
-    edge = _power_of_two_edge(target_elements, dimensions)
-    return int(edge**dimensions)
-
-
-def _divisor_shape_candidates(write_shape: ChunkShape) -> list[ChunkShape]:
-    candidates: list[ChunkShape] = [()]
-    for axis_size in write_shape:
-        candidates = [
-            (*candidate, divisor)
-            for candidate in candidates
-            for divisor in _divisors(axis_size)
-        ]
-    return candidates
-
-
-def _divisors(value: int) -> tuple[int, ...]:
-    if value <= 0:
-        raise ValueError(f"Cannot find divisors for non-positive value {value}.")
-
-    lower: list[int] = []
-    upper: list[int] = []
-    candidate = 1
-    while candidate * candidate <= value:
-        if value % candidate == 0:
-            lower.append(candidate)
-            if candidate * candidate != value:
-                upper.append(value // candidate)
-        candidate += 1
-    return (*lower, *reversed(upper))
 
 
 def _validate_aligned_write_shape(
