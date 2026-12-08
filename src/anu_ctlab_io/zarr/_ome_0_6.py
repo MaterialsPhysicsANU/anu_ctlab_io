@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -36,6 +37,39 @@ INTRINSIC_COORDINATE_SYSTEM = "intrinsic"
 
 PHYSICAL_COORDINATE_SYSTEM = "physical"
 """The space reached from :data:`INTRINSIC_COORDINATE_SYSTEM` by applying the affine."""
+
+
+def _drop_identities_from_sequences(transform: Any) -> None:
+    """Remove identity entries from every sequence in ``transform``, in place.
+
+    shortcut: ome-zarr-models 1.9.1 fails to validate a multiscale that holds a sequence with an
+    identity ("does not have a dimensionality"), because its validators call ``hasattr`` on a
+    property that raises RuntimeError. An identity changes nothing, so removing it keeps the
+    transform the same. Delete this when ome-zarr-models validates such sequences.
+    """
+    if not isinstance(transform, dict) or transform.get("type") != "sequence":
+        return
+    inner = [
+        t for t in transform.get("transformations") or () if t.get("type") != "identity"
+    ]
+    for t in inner:
+        _drop_identities_from_sequences(t)
+    if inner:
+        transform["transformations"] = inner
+    else:
+        del transform["transformations"]
+        transform["type"] = "identity"
+
+
+def _walk_transforms(ome: Any, visit: Any) -> Any:
+    """Apply ``visit(transform)`` to every transform in an ``ome`` attribute."""
+    for multiscale in ome.get("multiscales") or ():
+        for dataset in multiscale.get("datasets") or ():
+            for transform in dataset.get("coordinateTransformations") or ():
+                visit(transform)
+        for transform in multiscale.get("coordinateTransformations") or ():
+            visit(transform)
+    return ome
 
 
 def _affine_to_rows(affine: np.ndarray) -> tuple[tuple[float, ...], ...]:
@@ -118,7 +152,9 @@ def build_ome_attrs(
 
 def parse_ome_attrs(ome: Any) -> ImageAttrs:
     """Validate a raw ``ome`` attribute as OME-Zarr 0.6."""
-    return ImageAttrs.model_validate(ome)
+    return ImageAttrs.model_validate(
+        _walk_transforms(deepcopy(ome), _drop_identities_from_sequences)
+    )
 
 
 def _endpoint_name(endpoint: Any) -> str | None:
