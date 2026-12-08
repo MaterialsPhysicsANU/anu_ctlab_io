@@ -57,7 +57,7 @@ def dataset_to_raw(
 
     total_bytes = int(np.prod(data.shape)) * le_dtype.itemsize
 
-    @delayed  # type: ignore[misc]
+    @delayed  # type: ignore[untyped-decorator]
     def preallocate() -> None:
         with path.open("wb") as f:
             f.truncate(total_bytes)
