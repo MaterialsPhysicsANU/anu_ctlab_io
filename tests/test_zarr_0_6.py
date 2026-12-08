@@ -83,6 +83,7 @@ def test_pyramid_levels_carry_the_voxel_size(_make_dataset):
         assert read_back.data.shape == (64, 64, 64)
         assert read_back.voxel_size == pytest.approx((2.0, 3.0, 4.0))
 
+    assert ome["multiscales"][0]["type"] == "mean"
     level_1 = ome["multiscales"][0]["datasets"][1]["coordinateTransformations"]
     assert level_1 == [
         {

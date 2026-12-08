@@ -99,6 +99,7 @@ def _build_ome_attrs(
     dimension_names: tuple[str, ...],
     ome_zarr_version: OMEZarrVersion,
     levels: Sequence[_OMELevel],
+    downsample_method: DownsampleMethod,
 ) -> dict[str, Any]:
     """Build the ``ome`` group attribute for the requested specification version."""
     ndim = len(dimension_names)
@@ -123,6 +124,7 @@ def _build_ome_attrs(
             voxel_size=voxel_size,
             affine=affine,
             levels=levels,
+            multiscale_type=downsample_method if len(levels) > 1 else None,
         )
 
     # 0.5: the voxel size goes on the multiscale and the datasets carry only the pyramid
@@ -306,6 +308,7 @@ def _write_ome_zarr_group(
         dimension_names,
         ome_zarr_version,
         _ome_levels([spec.shape for spec in level_specs], downsample_method),
+        downsample_method,
     )
 
     if mango_attrs:
