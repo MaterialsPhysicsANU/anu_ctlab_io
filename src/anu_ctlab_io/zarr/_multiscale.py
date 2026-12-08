@@ -9,6 +9,7 @@ from typing import Any, Literal, cast
 import dask.array as da
 import numpy as np
 import zarr
+from dask.array.core import normalize_chunks, slices_from_chunks
 from dask.base import tokenize
 from dask.delayed import Delayed, delayed
 
@@ -192,46 +193,6 @@ def _combine_delayed(tasks: Sequence[Delayed], *, dask_key_name: str) -> Delayed
     )
 
 
-def _chunk_offsets(chunks: tuple[tuple[int, ...], ...]) -> tuple[tuple[int, ...], ...]:
-    offsets: list[tuple[int, ...]] = []
-    for axis_chunks in chunks:
-        axis_offsets = [0]
-        for chunk in axis_chunks[:-1]:
-            axis_offsets.append(axis_offsets[-1] + int(chunk))
-        offsets.append(tuple(axis_offsets))
-    return tuple(offsets)
-
-
-def _chunk_region(
-    chunks: tuple[tuple[int, ...], ...],
-    offsets: tuple[tuple[int, ...], ...],
-    index: tuple[int, ...],
-) -> tuple[slice, ...]:
-    return tuple(
-        slice(
-            axis_offsets[axis_index],
-            axis_offsets[axis_index] + axis_chunks[axis_index],
-        )
-        for axis_chunks, axis_offsets, axis_index in zip(
-            chunks, offsets, index, strict=True
-        )
-    )
-
-
-def _regular_chunks_for_shape(
-    shape: ChunkShape,
-    chunk_shape: ChunkShape,
-) -> tuple[tuple[int, ...], ...]:
-    axis_chunks: list[tuple[int, ...]] = []
-    for axis_size, chunk_size in zip(shape, chunk_shape, strict=True):
-        chunks = [chunk_size] * (axis_size // chunk_size)
-        remainder = axis_size % chunk_size
-        if remainder:
-            chunks.append(remainder)
-        axis_chunks.append(tuple(chunks) or (0,))
-    return tuple(axis_chunks)
-
-
 def _chunk_grid_aligns_with_storage(
     shape: ChunkShape,
     chunks: tuple[tuple[int, ...], ...],
@@ -395,58 +356,41 @@ def _build_direct_ome_zarr_write(
         data_array.chunks,
     )
 
-    block_offsets = _chunk_offsets(data_array.chunks)
-    delayed_blocks = data_array.to_delayed()  # type: ignore[no-untyped-call]
+    delayed_blocks = data_array.to_delayed().ravel()  # type: ignore[no-untyped-call]
+    block_regions = slices_from_chunks(data_array.chunks)  # type: ignore[no-untyped-call]
     prefix_arrays = zarr_arrays[:prefix_level_count]
-    prefix_tasks: list[Delayed] = []
-    for index in np.ndindex(delayed_blocks.shape):
-        region = _chunk_region(data_array.chunks, block_offsets, index)
-        prefix_tasks.append(
-            cast(
-                Delayed,
-                delayed(_write_multiscale_prefix_block)(
-                    delayed_blocks[index],
-                    prefix_arrays,
-                    region,
-                    downsample_method,
-                ),
-            )
+    prefix_tasks = [
+        cast(
+            Delayed,
+            delayed(_write_multiscale_prefix_block)(
+                block, prefix_arrays, region, downsample_method
+            ),
         )
-
+        for block, region in zip(delayed_blocks, block_regions, strict=True)
+    ]
     barrier = _combine_delayed(
         prefix_tasks,
         dask_key_name=f"complete-ome-zarr-prefix-writes-{write_token}",
     )
     for level in range(prefix_level_count, len(level_shapes)):
-        destination_path = zarr_path / str(level)
-        source_path = zarr_path / str(level - 1)
-        source_shape = level_shapes[level - 1]
-        storage_unit = level_layouts[level][0]
-        destination_chunks = _regular_chunks_for_shape(
-            level_shapes[level],
-            storage_unit,
+        destination_chunks = normalize_chunks(  # type: ignore[no-untyped-call]
+            level_layouts[level][0], level_shapes[level]
         )
-        destination_offsets = _chunk_offsets(destination_chunks)
-        level_tasks: list[Delayed] = []
-        for index in np.ndindex(tuple(len(axis) for axis in destination_chunks)):
-            destination_region = _chunk_region(
-                destination_chunks,
-                destination_offsets,
-                index,
+        destination_regions = slices_from_chunks(destination_chunks)  # type: ignore[no-untyped-call]
+        level_tasks = [
+            cast(
+                Delayed,
+                delayed(_write_downsampled_zarr_region)(
+                    zarr_path / str(level - 1),
+                    zarr_path / str(level),
+                    level_shapes[level - 1],
+                    destination_region,
+                    downsample_method,
+                    barrier,
+                ),
             )
-            level_tasks.append(
-                cast(
-                    Delayed,
-                    delayed(_write_downsampled_zarr_region)(
-                        source_path,
-                        destination_path,
-                        source_shape,
-                        destination_region,
-                        downsample_method,
-                        barrier,
-                    ),
-                )
-            )
+            for destination_region in destination_regions
+        ]
         barrier = _combine_delayed(
             level_tasks,
             dask_key_name=f"complete-ome-zarr-level-{level}-writes-{write_token}",
