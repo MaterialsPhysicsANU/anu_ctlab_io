@@ -185,7 +185,7 @@ def dataset_to_zarr(
 
     if ome_zarr_version is not None:
         logger.debug("Writing OME-Zarr group with version %s", ome_zarr_version)
-        return _write_ome_zarr_group(
+        write = _write_ome_zarr_group(
             data_array,
             path,
             dataset,
@@ -198,7 +198,6 @@ def dataset_to_zarr(
             multiscale=multiscale,
             downsample_method=downsample_method,
             dimension_separator_threshold=dimension_separator_threshold,
-            compute=compute,
         )
     else:
         chunks, subchunks = _resolve_zarr_layout(
@@ -214,7 +213,7 @@ def dataset_to_zarr(
             not input_aligned_chunks,
         )
         logger.debug("Writing plain Zarr array")
-        return _write_zarr_array(
+        write = _write_zarr_array(
             data_array,
             path,
             dimension_names=dataset.dimension_names[: data_array.ndim],
@@ -224,8 +223,12 @@ def dataset_to_zarr(
             dimension_separator_threshold=dimension_separator_threshold,
             mango_attrs=mango_attrs,
             rechunk_before_store=not input_aligned_chunks,
-            compute=compute,
         )
+
+    if compute:
+        write.compute()  # type: ignore[no-untyped-call]
+        return None
+    return write
 
 
 def _build_mango_attrs(

@@ -72,8 +72,7 @@ def _write_zarr_array(
     dimension_separator_threshold: int | None,
     mango_attrs: dict[str, Any] | None,
     rechunk_before_store: bool,
-    compute: bool = True,
-) -> Delayed | None:
+) -> Delayed:
     """Write data as a simple Zarr V3 array with mango metadata."""
     array = _create_array(
         path,
@@ -97,5 +96,5 @@ def _write_zarr_array(
         )
         data_array = data_array.rechunk(write_shape)  # type: ignore[no-untyped-call]
 
-    result: Delayed | None = da.store(data_array, array, lock=False, compute=compute)  # type: ignore[arg-type]
+    result: Delayed = da.store(data_array, array, lock=False, compute=False)  # type: ignore[arg-type]
     return result
