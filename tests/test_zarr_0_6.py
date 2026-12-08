@@ -281,6 +281,37 @@ def test_a_link_to_a_label_image_is_not_an_output(_make_dataset):
     assert np.allclose(read.affine, expected)
 
 
+def test_a_transform_into_intrinsic_is_inverted(_make_dataset):
+    """The spec lets the intrinsic system be either end; the affine always maps out of it.
+
+    Only used when nothing maps out of the intrinsic system, see
+    ``test_a_reverse_transform_is_not_composed``.
+    """
+    dataset, _ = _make_dataset(SHAPE)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = _write(dataset, tmpdir)
+
+        def mutate(multiscale):
+            multiscale["coordinateSystems"].insert(
+                0, dict(multiscale["coordinateSystems"][0], name="physical")
+            )
+            multiscale["coordinateTransformations"] = [
+                {
+                    "type": "translation",
+                    "translation": [1.0, 2.0, 3.0],
+                    "input": {"name": "physical"},
+                    "output": {"name": "intrinsic"},
+                }
+            ]
+
+        _patch_multiscale(path, mutate)
+        read = anu_ctlab_io.Dataset.from_path(path)
+
+    expected = np.eye(4)
+    expected[:3, 3] = [-1.0, -2.0, -3.0]
+    assert np.allclose(read.affine, expected)
+
+
 def test_transforms_without_an_affine_form_are_rejected(_make_dataset):
     dataset, _ = _make_dataset(SHAPE)
     with tempfile.TemporaryDirectory() as tmpdir:
