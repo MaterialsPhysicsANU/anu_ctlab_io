@@ -51,6 +51,7 @@ def build_ome_attrs(
     voxel_size: tuple[float, ...],
     affine: np.ndarray | None,
     levels: Iterable[_OMELevel],
+    multiscale_type: str | None = None,
     name: str = "",
 ) -> dict[str, Any]:
     """Build the ``ome`` attribute for an OME-Zarr 0.6 image group.
@@ -60,6 +61,7 @@ def build_ome_attrs(
     :param voxel_size: Physical size of one voxel along each axis.
     :param affine: Optional transform applied after the voxel scaling, as a homogeneous matrix.
     :param levels: The pyramid levels, full resolution first.
+    :param multiscale_type: The downsampling method that made the levels, if there are any.
     :param name: The multiscale's name.
     :return: A JSON-ready dict.
     """
@@ -91,6 +93,7 @@ def build_ome_attrs(
     # puts only the pyramid factors here and the voxel size on the multiscale.
     multiscale = Multiscale(
         name=name,
+        type=multiscale_type,
         coordinateSystems=tuple(coordinate_systems),
         datasets=tuple(
             OMEDataset.build(
