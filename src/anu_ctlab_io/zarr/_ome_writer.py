@@ -106,13 +106,6 @@ def _build_ome_attrs(
     ndim = len(dimension_names)
     # TODO: 2.0.0 Drop this once voxel_size/voxel_unit are per-dimension
     voxel_size = tuple(float(v) for v in dataset.voxel_size)[:ndim]
-    affine = dataset.affine
-    if affine is not None and affine.shape != (ndim + 1, ndim + 1):
-        raise ValueError(
-            f"affine has shape {affine.shape}, but the data being written has {ndim} "
-            f"dimensions {dimension_names} and so needs an affine of shape "
-            f"{(ndim + 1, ndim + 1)}. An affine cannot be truncated to fewer dimensions."
-        ) from None
     # "voxel" is not a UDUNITS-2 unit; an axis without a unit reads back as VOXEL.
     unit = (
         None
@@ -121,6 +114,13 @@ def _build_ome_attrs(
     )
 
     if ome_zarr_version is OMEZarrVersion.v06:
+        affine = dataset.affine
+        if affine is not None and affine.shape != (ndim + 1, ndim + 1):
+            raise ValueError(
+                f"affine has shape {affine.shape}, but the data being written has {ndim} "
+                f"dimensions {dimension_names} and so needs an affine of shape "
+                f"{(ndim + 1, ndim + 1)}. An affine cannot be truncated to fewer dimensions."
+            ) from None
         # Lazy so an ome-zarr-models without 0.6 support costs only 0.6, not all Zarr support.
         from anu_ctlab_io.zarr import _ome_0_6
 

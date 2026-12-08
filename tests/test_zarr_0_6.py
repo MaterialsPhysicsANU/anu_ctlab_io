@@ -608,3 +608,9 @@ def test_writing_an_affine_that_outranks_the_data_is_rejected(rigid_affine):
     with tempfile.TemporaryDirectory() as tmpdir:
         with pytest.raises(ValueError, match="cannot be truncated"):
             _write(dataset, tmpdir)
+
+        # 0.5 discards the affine, so its shape does not matter there.
+        with pytest.warns(anu_ctlab_io.TransformNotRepresentableWarning):
+            anu_ctlab_io.zarr.dataset_to_zarr(
+                dataset, Path(tmpdir) / "v05.zarr", ome_zarr_version=OMEZarrVersion.v05
+            )
