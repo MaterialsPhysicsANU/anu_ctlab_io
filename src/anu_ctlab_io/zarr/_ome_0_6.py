@@ -180,12 +180,14 @@ def intrinsic_to_output(multiscale: Any, intrinsic_name: Any, ndim: int) -> np.n
     :raises NotImplementedError: If more than one maps out of the intrinsic system, as a
         :any:`Dataset` has a single affine and so a single output space.
     """
-    # 0.6 requires an `input`, but the models leave it optional; a transform declaring none is
-    # under-specified rather than pointing elsewhere, so keep it and let the check below decide.
+    # The spec requires an `input`, but the models leave it optional; a transform declaring none
+    # is under-specified rather than pointing elsewhere, so keep it and let the check below decide.
+    # An output with a path is a coordinate system in a child labels group, not this image's.
     candidates = [
         transform
         for transform in multiscale.coordinateTransformations or ()
         if _endpoint_name(transform.input) in (intrinsic_name, None)
+        and getattr(transform.output, "path", None) is None
     ]
 
     if not candidates:
