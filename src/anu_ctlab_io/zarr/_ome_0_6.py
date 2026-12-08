@@ -174,31 +174,51 @@ def is_scale_like(matrix: np.ndarray, ndim: int) -> bool:
 def intrinsic_to_output(multiscale: Any, intrinsic_name: Any, ndim: int) -> np.ndarray:
     """The multiscale-level transform out of the intrinsic system, as a homogeneous matrix.
 
-    ``multiscales.coordinateTransformations`` holds alternative mappings out of the intrinsic
-    system rather than a pipeline, so one is selected by its endpoints rather than composing them.
+    ``multiscales.coordinateTransformations`` holds alternative mappings between the intrinsic
+    system and other systems rather than a pipeline, so one is selected by its endpoints rather
+    than composing them. A mapping into the intrinsic system is inverted, but only when nothing
+    maps out of it.
 
-    :raises NotImplementedError: If more than one maps out of the intrinsic system, as a
-        :any:`Dataset` has a single affine and so a single output space.
+    :raises NotImplementedError: If more than one other system is mapped, as a :any:`Dataset` has
+        a single affine and so a single output space, or if a mapping into the intrinsic system
+        has no inverse.
     """
-    # The spec requires an `input`, but the models leave it optional; a transform declaring none
-    # is under-specified rather than pointing elsewhere, so keep it and let the check below decide.
-    # An output with a path is a coordinate system in a child labels group, not this image's.
-    candidates = [
-        transform
-        for transform in multiscale.coordinateTransformations or ()
-        if _endpoint_name(transform.input) in (intrinsic_name, None)
-        and getattr(transform.output, "path", None) is None
-    ]
+    outward: list[tuple[str | None, Any]] = []
+    inward: list[tuple[str | None, Any]] = []
+    for transform in multiscale.coordinateTransformations or ():
+        # An endpoint with a path is a coordinate system in a child labels group, not this image's.
+        if any(getattr(e, "path", None) for e in (transform.input, transform.output)):
+            continue
+        source, target = (
+            _endpoint_name(transform.input),
+            _endpoint_name(transform.output),
+        )
+        # The spec requires an `input`, but the models leave it optional; a transform declaring
+        # none is under-specified rather than pointing elsewhere, so keep it.
+        if source in (intrinsic_name, None):
+            outward.append((target, transform))
+        elif target == intrinsic_name:
+            inward.append((source, transform))
 
+    candidates = outward or inward
     if not candidates:
         return np.eye(ndim + 1, dtype=np.float64)
     if len(candidates) > 1:
-        outputs = tuple(_endpoint_name(transform.output) for transform in candidates)
+        outputs = tuple(system for system, _ in candidates)
         raise NotImplementedError(
             f"Provided zarr maps its {intrinsic_name!r} coordinate system into more than one "
             f"output system {outputs}; only a single output system is currently supported."
         ) from None
-    return transform_to_matrix(candidates[0], ndim)
+    system, transform = candidates[0]
+    matrix = transform_to_matrix(transform, ndim)
+    if outward:
+        return matrix
+    if np.isclose(np.linalg.det(matrix), 0.0):
+        raise NotImplementedError(
+            f"Provided zarr maps {system!r} into its {intrinsic_name!r} coordinate system with a "
+            f"transform that has no inverse."
+        ) from None
+    return np.linalg.inv(matrix)
 
 
 def transform_to_matrix(transform: Any, ndim: int) -> np.ndarray:
