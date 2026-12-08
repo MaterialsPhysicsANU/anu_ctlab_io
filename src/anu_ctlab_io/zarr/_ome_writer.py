@@ -21,6 +21,7 @@ from ome_zarr_models.v05.multiscales import Dataset as OMEDataset
 from ome_zarr_models.v05.multiscales import Multiscale
 
 from anu_ctlab_io._dataset import Dataset
+from anu_ctlab_io._voxel_properties import VoxelUnit
 from anu_ctlab_io.zarr._array_writer import _create_array
 from anu_ctlab_io.zarr._layout import (
     ChunkShape,
@@ -112,7 +113,12 @@ def _build_ome_attrs(
             f"dimensions {dimension_names} and so needs an affine of shape "
             f"{(ndim + 1, ndim + 1)}. An affine cannot be truncated to fewer dimensions."
         ) from None
-    unit = dataset.voxel_unit.to_full_name()
+    # "voxel" is not a UDUNITS-2 unit; an axis without a unit reads back as VOXEL.
+    unit = (
+        None
+        if dataset.voxel_unit == VoxelUnit.VOXEL
+        else dataset.voxel_unit.to_full_name()
+    )
 
     if ome_zarr_version is OMEZarrVersion.v06:
         # Lazy so an ome-zarr-models without 0.6 support costs only 0.6, not all Zarr support.
@@ -154,7 +160,7 @@ def _build_ome_attrs(
     )
     return {
         "version": ome_zarr_version.value,
-        "multiscales": [multiscale.model_dump(mode="json")],
+        "multiscales": [multiscale.model_dump(mode="json", exclude_none=True)],
     }
 
 
