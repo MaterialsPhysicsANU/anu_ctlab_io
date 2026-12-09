@@ -1524,7 +1524,7 @@ def test_read_plain_zarr_array_without_mango():
         assert np.array_equal(read_dataset.data.compute(), data)
         assert read_dataset.voxel_unit == anu_ctlab_io.VoxelUnit.VOXEL
         assert read_dataset.voxel_size == (1.0, 1.0, 1.0)
-        assert read_dataset._datatype is None
+        assert read_dataset.datatype is None
         assert read_dataset.history == {}
         assert read_dataset._dataset_id is None
 
@@ -1552,7 +1552,7 @@ def test_plain_zarr_to_netcdf_requires_datatype():
 
         # Load the plain Zarr array
         dataset = anu_ctlab_io.Dataset.from_path(zarr_path)
-        assert dataset._datatype is None
+        assert dataset.datatype is None
 
         # Attempt to write to NetCDF without datatype should fail
         netcdf_path = Path(tmpdir) / "output.nc"

@@ -97,7 +97,7 @@ class Dataset(AbstractDataset):
         :param dimension_names: The names of the dimensions of the :any:`Dataset`.
         :param voxel_unit: The unit the `voxel_size` is in terms of.
         :param voxel_size: The size of each voxel in the :any:`Dataset`.
-        :param datatype: The mango datatype of the data. This is an implementation detail only required for parsing NetCDF files.
+        :param datatype: The Mango datatype of the data, see :any:`Dataset.datatype`.
         :param history: The history of the :any:`Dataset`.
         :param dataset_id: The dataset identifier from the source file.
         :param affine: An optional coordinate transform, see :any:`Dataset.affine`.
@@ -238,6 +238,11 @@ class Dataset(AbstractDataset):
     def history(self) -> History:
         """The history metadata associated with the :any:`Dataset`."""
         return self._history
+
+    @property
+    def datatype(self) -> DataType | None:
+        """The Mango datatype of the data (e.g. ``tomo``), or ``None`` if the source did not record one."""
+        return self._datatype
 
     @property
     def mask_value(self) -> StorageDType | None:

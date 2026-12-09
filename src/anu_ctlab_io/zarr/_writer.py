@@ -135,10 +135,7 @@ def dataset_to_zarr(
     )
 
     if datatype is None:
-        if dataset._datatype is not None:
-            datatype = dataset._datatype
-        else:
-            datatype = None
+        datatype = dataset.datatype
     elif isinstance(datatype, str):
         datatype = DataType.from_basename(datatype)
 

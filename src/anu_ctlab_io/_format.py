@@ -82,9 +82,7 @@ def write(
     dataset: "Dataset", path: Path, filetype: str, **kwargs: Any
 ) -> Delayed | None:
     match (
-        infer_format(path, dataset._datatype)
-        if filetype == "auto"
-        else Format(filetype)
+        infer_format(path, dataset.datatype) if filetype == "auto" else Format(filetype)
     ):
         case Format.NETCDF:
             try:

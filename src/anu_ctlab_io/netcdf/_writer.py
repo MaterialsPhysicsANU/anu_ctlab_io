@@ -73,12 +73,9 @@ def dataset_to_netcdf(
 
     # Infer or validate datatype
     if datatype is None:
-        if dataset._datatype is not None:
-            datatype = dataset._datatype
-        else:
-            raise ValueError(
-                "datatype must be provided when dataset does not have _datatype"
-            )
+        datatype = dataset.datatype
+        if datatype is None:
+            raise ValueError("datatype must be provided when dataset has no datatype")
     elif isinstance(datatype, str):
         datatype = DataType.from_basename(datatype)
 
