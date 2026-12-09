@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from ome_zarr_models.v06.coordinate_transforms import (
@@ -11,10 +12,15 @@ from ome_zarr_models.v06.coordinate_transforms import (
     CoordinateSystem,
     CoordinateSystemIdentifier,
     Scale,
+    Sequence,
+    Translation,
 )
 from ome_zarr_models.v06.image import ImageAttrs
 from ome_zarr_models.v06.multiscales import Dataset as OMEDataset
 from ome_zarr_models.v06.multiscales import Multiscale
+
+if TYPE_CHECKING:
+    from anu_ctlab_io.zarr._ome_writer import _OMELevel
 
 __all__ = [
     "INTRINSIC_COORDINATE_SYSTEM",
@@ -45,7 +51,7 @@ def build_ome_attrs(
     voxel_unit: str | None,
     voxel_size: tuple[float, ...],
     affine: np.ndarray | None,
-    array_path: str = "0",
+    levels: Iterable[_OMELevel],
     name: str = "",
 ) -> dict[str, Any]:
     """Build the ``ome`` attribute for an OME-Zarr 0.6 image group.
@@ -54,7 +60,7 @@ def build_ome_attrs(
     :param voxel_unit: Full unit name for every axis, or ``None`` for unitless.
     :param voxel_size: Physical size of one voxel along each axis.
     :param affine: Optional transform applied after the voxel scaling, as a homogeneous matrix.
-    :param array_path: Path of the full-resolution array within the group.
+    :param levels: The pyramid levels, full resolution first.
     :param name: The multiscale's name.
     :return: A JSON-ready dict.
     """
@@ -83,31 +89,45 @@ def build_ome_attrs(
 
     # 0.6 restricts a dataset to a single scale/identity/sequence, and wants the scale to carry
     # the voxel size. Note this is the opposite placement from this library's 0.5 output, which
-    # puts an identity here and the real scale on the multiscale.
+    # puts only the pyramid factors here and the voxel size on the multiscale.
     multiscale = Multiscale(
         name=name,
         coordinateSystems=tuple(coordinate_systems),
-        datasets=(
-            OMEDataset(
-                path=array_path,
-                coordinateTransformations=(
-                    Scale(
-                        type="scale",
-                        scale=tuple(float(v) for v in voxel_size),
-                        input=CoordinateSystemIdentifier(path=array_path),
-                        output=CoordinateSystemIdentifier(
-                            name=INTRINSIC_COORDINATE_SYSTEM
-                        ),
-                    ),
-                ),
-            ),
-        ),
+        datasets=tuple(_level_dataset(level, voxel_size) for level in levels),
         coordinateTransformations=multiscale_transforms or None,
     )
 
     attrs = ImageAttrs(version="0.6", multiscales=[multiscale])
     dumped: dict[str, Any] = attrs.model_dump(mode="json", exclude_none=True)
     return dumped
+
+
+def _level_dataset(level: _OMELevel, voxel_size: tuple[float, ...]) -> OMEDataset:
+    """A pyramid level's dataset, mapping its array indices into the intrinsic system."""
+    scale = Scale(
+        type="scale",
+        scale=tuple(f * v for f, v in zip(level.scale, voxel_size, strict=True)),
+    )
+    source = CoordinateSystemIdentifier(path=level.path)
+    target = CoordinateSystemIdentifier(name=INTRINSIC_COORDINATE_SYSTEM)
+    if level.translation is None:
+        transform: Scale | Sequence = scale.model_copy(
+            update={"input": source, "output": target}
+        )
+    else:
+        translation = tuple(
+            t * v for t, v in zip(level.translation, voxel_size, strict=True)
+        )
+        transform = Sequence(
+            type="sequence",
+            transformations=(
+                scale,
+                Translation(type="translation", translation=translation),
+            ),
+            input=source,
+            output=target,
+        )
+    return OMEDataset(path=level.path, coordinateTransformations=(transform,))
 
 
 def parse_ome_attrs(ome: Any) -> ImageAttrs:

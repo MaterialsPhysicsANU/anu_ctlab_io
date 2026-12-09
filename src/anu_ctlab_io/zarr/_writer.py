@@ -193,14 +193,15 @@ def dataset_to_zarr(
 
     create_array_kwargs = dict(create_array_kwargs or {})
 
-    # No Zarr format this writer produces has anywhere to put a coordinate transform. Warned
-    # here rather than in the writers so the reported location is the caller, not this module.
-    warn_if_affine_discarded(
-        dataset,
-        "A plain Zarr array"
-        if ome_zarr_version is None
-        else f"OME-Zarr {ome_zarr_version.value}",
-    )
+    # Only OME-Zarr 0.6 has anywhere to put a coordinate transform. Warned here rather than in
+    # the writers so the reported location is the caller, not this module.
+    if ome_zarr_version is not OMEZarrVersion.v06:
+        warn_if_affine_discarded(
+            dataset,
+            "A plain Zarr array"
+            if ome_zarr_version is None
+            else f"OME-Zarr {ome_zarr_version.value}",
+        )
 
     if ome_zarr_version is not None:
         logger.debug("Writing OME-Zarr group with version %s", ome_zarr_version)
