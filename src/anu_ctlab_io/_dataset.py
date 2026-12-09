@@ -8,6 +8,7 @@ import numpy as np
 from dask.delayed import Delayed
 
 from anu_ctlab_io._datatype import DataType, StorageDType
+from anu_ctlab_io._format import Format, infer_format
 from anu_ctlab_io._parse_history import History, HistoryValue
 from anu_ctlab_io._voxel_properties import VoxelUnit
 
@@ -181,23 +182,15 @@ class Dataset(AbstractDataset):
                 cls._raise_missing_extra("anu_ctlab_io.zarr", "zarr", e)
             return dataset_from_zarr(path, parse_history=parse_history, **kwargs)
 
-        match filetype:
-            case "NetCDF":
+        match infer_format(path) if filetype == "auto" else Format(filetype):
+            case Format.NETCDF:
                 return _from_netcdf()
-            case "zarr":
+            case Format.ZARR:
                 return _from_zarr()
-            case "auto":
-                if path.name[-2:] == "nc":
-                    return _from_netcdf()
 
-                if path.name[-4:] == "zarr":
-                    return _from_zarr()
-
-        raise (
-            ValueError(
-                "Unable to construct Dataset from given `path`, perhaps specify `filetype`?",
-                path,
-            )
+        raise ValueError(
+            "Unable to construct Dataset from given `path`, perhaps specify `filetype`?",
+            path,
         )
 
     def to_path(
@@ -261,29 +254,17 @@ class Dataset(AbstractDataset):
 
             return dataset_to_raw(self, path, compute=compute, **kwargs)
 
-        match filetype:
-            case "NetCDF":
+        match (
+            infer_format(path, self._datatype)
+            if filetype == "auto"
+            else Format(filetype)
+        ):
+            case Format.NETCDF:
                 return _to_netcdf()
-            case "zarr":
+            case Format.ZARR:
                 return _to_zarr()
-            case "raw":
+            case Format.RAW:
                 return _to_raw()
-            case "auto":
-                # Check for explicit extensions
-                if path.name.endswith(".nc") or path.name.endswith("_nc"):
-                    return _to_netcdf()
-
-                if path.name.endswith(".zarr"):
-                    return _to_zarr()
-
-                if path.name.endswith(".raw"):
-                    return _to_raw()
-
-                # Check if datatype is in filename (Mango convention)
-                if self._datatype is not None:
-                    datatype_str = str(self._datatype)
-                    if datatype_str in path.name:
-                        return _to_netcdf()
 
         raise ValueError(
             "Unable to determine output format from given `path`, perhaps specify `filetype`?",
