@@ -5,6 +5,7 @@ This is an optional extra module, and must be explicitly installed to be used (e
 import importlib.util
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -108,41 +109,33 @@ def _read_netcdf(
     if os.path.isdir(path):
         possible_files = [os.path.join(path, p) for p in os.listdir(path)]
         files = sorted(list(filter(os.path.isfile, possible_files)))
-        last_exc: OSError | None = None
-        for engine in _read_engines():
-            try:
-                return xr.open_mfdataset(
-                    files,
-                    engine=engine,
-                    combine="nested",
-                    concat_dim=[f"{datatype}_zdim"],
-                    combine_attrs="drop_conflicts",
-                    coords="minimal",
-                    compat="override",
-                    mask_and_scale=False,
-                    data_vars=[f"{datatype}"],
-                    **kwargs,
-                )
-            except OSError as e:
-                last_exc = e
-        raise OSError(
-            f"Could not read netCDF files in {path} with any available engine."
-        ) from last_exc
-    else:
-        last_exc = None
-        for engine in _read_engines():
-            try:
-                return xr.open_dataset(
-                    path,
-                    engine=engine,
-                    mask_and_scale=False,
-                    **kwargs,
-                )
-            except OSError as e:
-                last_exc = e
-        raise OSError(
-            f"Could not read netCDF file {path} with any available engine."
-        ) from last_exc
+        return _open_with_any_engine(
+            xr.open_mfdataset,
+            files,
+            combine="nested",
+            concat_dim=[f"{datatype}_zdim"],
+            combine_attrs="drop_conflicts",
+            coords="minimal",
+            compat="override",
+            mask_and_scale=False,
+            data_vars=[f"{datatype}"],
+            **kwargs,
+        )
+    return _open_with_any_engine(xr.open_dataset, path, mask_and_scale=False, **kwargs)
+
+
+def _open_with_any_engine(
+    opener: Callable[..., xr.Dataset], paths: str | list[str], **kwargs: Any
+) -> xr.Dataset:
+    last_exc: OSError | None = None
+    for engine in _read_engines():
+        try:
+            return opener(paths, engine=engine, **kwargs)
+        except OSError as e:
+            last_exc = e
+    raise OSError(
+        f"Could not read netCDF {paths} with any available engine."
+    ) from last_exc
 
 
 # Maybe netCDF3 support becomes optional at some point?
