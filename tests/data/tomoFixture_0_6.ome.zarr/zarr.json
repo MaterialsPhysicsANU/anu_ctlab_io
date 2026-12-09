@@ -1,0 +1,180 @@
+{
+  "node_type" : "group",
+  "zarr_format" : 3,
+  "attributes" : {
+    "mango" : {
+      "metadata_version_major" : 1,
+      "metadata_version_minor" : 0,
+      "basename" : "tomo",
+      "dataset_id" : "20260813_065533_tomo_fixture_RGT",
+      "history" : {
+        "20260813_065533_tomo_fixture_RGT" : {
+          "parameters" : {
+            "MPI" : {
+              "num_bytes_in_chunk" : "2000000",
+              "num_processors_x" : "1",
+              "num_processors_y" : "1",
+              "num_processors_z" : "1"
+            },
+            "Output_Data_File" : {
+              "compression" : "NONE",
+              "format" : "zarr3",
+              "include_downsampled_data" : "False",
+              "num_mbytes_per_file" : "256"
+            },
+            "Run_00" : {
+              "Registration_Transform" : {
+                "Input_Data_File" : {
+                  "format" : "NETCDF"
+                },
+                "transform_specification_AFFINE_3D_MATRIX" : {
+                  "centre_x" : "0",
+                  "centre_y" : "0",
+                  "centre_z" : "0",
+                  "matrix_row0_x" : "0.921061",
+                  "matrix_row0_y" : "-0.389418",
+                  "matrix_row0_z" : "0",
+                  "matrix_row1_x" : "0.389418",
+                  "matrix_row1_y" : "0.921061",
+                  "matrix_row1_z" : "0",
+                  "matrix_row2_x" : "0",
+                  "matrix_row2_y" : "0",
+                  "matrix_row2_z" : "1",
+                  "translation_x" : "1.5",
+                  "translation_y" : "-2",
+                  "translation_z" : "3"
+                },
+                "transform_specification" : "AFFINE_3D_MATRIX"
+              },
+              "enabled" : "True",
+              "input_data_type" : "Tomographic_Data",
+              "input_extension" : "nc",
+              "run_identifier" : "",
+              "suffix" : "_fixture"
+            },
+            "base" : "fixture",
+            "data_directory" : "/tmp/claude-1000/-home-omdowley-projects-mango/5ee8bf2b-8211-4a29-a7f6-3c5dd0ef4a76/scratchpad/fixture",
+            "file_name_suffix" : "_fixture",
+            "make_log_files" : "False",
+            "verbosity_level" : "high"
+          },
+          "output" : "\n       executable: </home/omdowley/projects/mango/build/mango/mango>\n         work_dir: </tmp/claude-1000/-home-omdowley-projects-mango/5ee8bf2b-8211-4a29-a7f6-3c5dd0ef4a76/scratchpad/fixture>\n       param_base: <fixture>\n          machine: <unwitting-accomplice>\n       start time: <Thu Aug 13 16:55:33 2026>\n   mango git repo: <git@github.com:MaterialsPhysicsANU/mango.git>\n mango git branch: <feat/ome-zarr-0.6>\n   mango git hash: <ca0c689d55f5de54644ff187cb927e0818ae9e05>\n    mango git tag: <v2026.06.10-36-gca0c689d5-dirty>\n   mango git diff: < 13 files changed, 868 insertions(+), 207 deletions(-)>\n  package version: <>\ninput dataset ID: 20260813_165532_tomo\n"
+        }
+      },
+      "voxel_size_xyz" : [
+        5E-1,
+        2.5E-1,
+        1.25E-1
+      ],
+      "voxel_unit" : "mm",
+      "intensity_f2i_offset_scale" : [
+        0E0,
+        1E0
+      ],
+      "offset_to_coordinate_origin_xyz" : [
+        0E0,
+        0E0,
+        0E0
+      ],
+      "coordinate_origin_xyz" : [
+        0,
+        0,
+        0
+      ]
+    },
+    "ome" : {
+      "version" : "0.6",
+      "multiscales" : [
+        {
+          "name" : "mango",
+          "coordinateSystems" : [
+            {
+              "name" : "physical",
+              "axes" : [
+                {
+                  "name" : "z",
+                  "type" : "space",
+                  "unit" : "millimeter"
+                },
+                {
+                  "name" : "y",
+                  "type" : "space",
+                  "unit" : "millimeter"
+                },
+                {
+                  "name" : "x",
+                  "type" : "space",
+                  "unit" : "millimeter"
+                }
+              ]
+            },
+            {
+              "name" : "intrinsic",
+              "axes" : [
+                {
+                  "name" : "z",
+                  "type" : "space",
+                  "unit" : "millimeter"
+                },
+                {
+                  "name" : "y",
+                  "type" : "space",
+                  "unit" : "millimeter"
+                },
+                {
+                  "name" : "x",
+                  "type" : "space",
+                  "unit" : "millimeter"
+                }
+              ]
+            }
+          ],
+          "datasets" : [
+            {
+              "path" : "s0",
+              "coordinateTransformations" : [
+                {
+                  "type" : "scale",
+                  "scale" : [
+                    1.25E-1,
+                    2.5E-1,
+                    5E-1
+                  ],
+                  "input" : { "path" : "s0" },
+                  "output" : { "name" : "intrinsic" }
+                }
+              ]
+            }
+          ],
+          "coordinateTransformations" : [
+            {
+              "type" : "affine",
+              "affine" : [
+                [
+                  1E0,
+                  0E0,
+                  0E0,
+                  3E0
+                ],
+                [
+                  0E0,
+                  9.210609940030001E-1,
+                  3.894183423090001E-1,
+                  -2E0
+                ],
+                [
+                  0E0,
+                  -3.894183423090001E-1,
+                  9.210609940030001E-1,
+                  1.5E0
+                ]
+              ],
+              "input" : { "name" : "intrinsic" },
+              "output" : { "name" : "physical" }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
