@@ -297,11 +297,9 @@ def _convert(
 
     dataset = Dataset.from_path(input, filetype=input_format or "auto", **read_kwargs)
 
-    # Apply voxel overrides if provided
-    if voxel_size is not None:
-        dataset._voxel_size = voxel_size
-    if voxel_unit is not None:
-        dataset._voxel_unit = voxel_unit
+    dataset = Dataset.from_modified(
+        dataset, voxel_size=voxel_size, voxel_unit=voxel_unit
+    )
 
     logger.info("Input: %s", input)
     _print_dataset_info(dataset)
