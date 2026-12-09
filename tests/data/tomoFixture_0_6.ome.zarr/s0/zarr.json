@@ -1,0 +1,47 @@
+{
+  "zarr_format": 3,
+  "node_type": "array",
+  "shape": [
+    6,
+    8,
+    10
+  ],
+  "data_type": "uint16",
+  "chunk_grid": {
+    "name": "regular",
+    "configuration": {
+      "chunk_shape": [
+        6,
+        8,
+        10
+      ]
+    }
+  },
+  "chunk_key_encoding": {
+    "name": "default",
+    "configuration": {
+      "separator": "/"
+    }
+  },
+  "fill_value": 65535,
+  "codecs": [
+    {
+      "name": "bytes",
+      "configuration": {
+        "endian": "little"
+      }
+    }
+  ],
+  "attributes": {
+    "_zarrs": {
+      "description": "This array was created with zarrs",
+      "repository": "https://github.com/zarrs/zarrs",
+      "version": "0.22.5"
+    }
+  },
+  "dimension_names": [
+    "z",
+    "y",
+    "x"
+  ]
+}

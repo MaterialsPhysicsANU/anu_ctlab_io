@@ -76,6 +76,19 @@ def _dataset_from_zarr_array(path: Path, **kwargs: Any) -> Dataset:
     )
 
 
+def _dataset_from_zarr_group(path: Path, **kwargs: Any) -> Dataset:
+    zg = zarr.open_group(path, zarr_format=3)
+
+    # Dispatch before validating: the version-specific models pin `version` to a literal, so
+    # handing 0.6 metadata to the 0.5 model fails with a confusing schema error rather than a
+    # useful one.
+    ome_attrs = zg.attrs.get("ome")
+    version = ome_attrs.get("version") if isinstance(ome_attrs, Mapping) else None
+    if version == "0.6":
+        return _dataset_from_ome_0_6_group(path, zg, **kwargs)
+    return _dataset_from_ome_0_5_group(path, zg, **kwargs)
+
+
 def _mango_metadata(
     attrs: Mapping[str, Any],
 ) -> tuple[DataType | None, History, str | None]:
@@ -106,10 +119,106 @@ def _mango_metadata(
     )
 
 
-def _dataset_from_zarr_group(path: Path, **kwargs: Any) -> Dataset:
+def _dataset_from_ome_0_6_group(path: Path, zg: zarr.Group, **kwargs: Any) -> Dataset:
+    """Read an OME-Zarr 0.6 image group."""
+    from anu_ctlab_io.zarr._ome_0_6 import (
+        compose_transforms,
+        intrinsic_coordinate_system,
+        intrinsic_to_output,
+        is_scale_like,
+        parse_ome_attrs,
+    )
+
+    attrs = parse_ome_attrs(zg.attrs["ome"])
+    multiscales = attrs.multiscales
+    if len(multiscales) > 1:
+        raise NotImplementedError(
+            "Only single multiscale images are currently supported."
+        ) from None
+
+    multiscale = multiscales[0]
+    dataset = multiscale.datasets[0]
+    data = da.from_zarr(path, component=dataset.path, **kwargs)  # type: ignore[no-untyped-call]
+
+    # In 0.6 the axes live on the coordinate systems rather than the multiscale.
+    intrinsic = intrinsic_coordinate_system(multiscale, dataset)
+
+    if len(intrinsic.axes) != 3:
+        raise ValueError(
+            f"Provided zarr has {len(intrinsic.axes)} axes, should have 3."
+        ) from None
+
+    dimension_names = tuple(str(axis.name) for axis in intrinsic.axes)
+    voxel_unit = _single_voxel_unit(
+        tuple(_cast_unit(axis.unit) for axis in intrinsic.axes)
+    )
+
+    ndim = len(dimension_names)
+    # The dataset transform maps array indices to the intrinsic system, a multiscale-level
+    # transform maps that on to an output system. Everything but the scale becomes the affine.
+    index_to_intrinsic = compose_transforms(dataset.coordinateTransformations, ndim)
+    to_output = intrinsic_to_output(multiscale, intrinsic.name, ndim)
+
+    if not is_scale_like(index_to_intrinsic, ndim):
+        raise NotImplementedError(
+            "The dataset coordinateTransformations of the provided zarr are not a scale, "
+            "optionally with a translation. A rotation or shear between array indices and the "
+            f"{intrinsic.name!r} coordinate system cannot be represented as a voxel size."
+        ) from None
+
+    # 0.6 does not say which level carries the voxel size, and both placements occur - this
+    # library writes it on the dataset for 0.6 and on the multiscale for 0.5.
+    full = to_output @ index_to_intrinsic
+    scale_source = full if is_scale_like(to_output, ndim) else index_to_intrinsic
+
+    scale = np.diagonal(scale_source)[:ndim]
+    if np.any(scale == 0.0):
+        raise ValueError(
+            f"Provided zarr has a degenerate voxel size {tuple(scale)}, derived from its "
+            f"coordinateTransformations."
+        ) from None
+
+    scale_only = np.eye(ndim + 1, dtype=np.float64)
+    scale_only[:ndim, :ndim] = np.diag(scale)
+    transform = full @ np.linalg.inv(scale_only)
+    affine = None if np.allclose(transform, np.eye(ndim + 1)) else transform
+
+    voxel_size = (np.float32(scale[0]), np.float32(scale[1]), np.float32(scale[2]))
+
+    datatype, history, dataset_id = _mango_metadata(zg.attrs)
+
+    return Dataset(
+        data=data,
+        dimension_names=dimension_names,
+        datatype=datatype,
+        voxel_unit=voxel_unit,
+        voxel_size=voxel_size,
+        history=history,
+        dataset_id=dataset_id,
+        affine=affine,
+    )
+
+
+def _cast_unit(unit: str | Any | None) -> str | None:
+    if unit is None or isinstance(unit, str):
+        return unit
+    raise ValueError(f"Unsupported unit type: {unit}")
+
+
+def _single_voxel_unit(units: tuple[str | None, ...]) -> VoxelUnit:
+    """Collapse per-axis units to the one :any:`VoxelUnit` a :any:`Dataset` can hold."""
+    if not all(u == units[0] for u in units):
+        raise ValueError(
+            f"Provided zarr has differing units {units}, these should all be equal."
+        ) from None
+    if units[0] is None:
+        return VoxelUnit.VOXEL
+    return VoxelUnit.from_str(units[0])
+
+
+def _dataset_from_ome_0_5_group(path: Path, zg: zarr.Group, **kwargs: Any) -> Dataset:
     from ome_zarr_models.v05.image import Image
 
-    zg = zarr.open_group(path, zarr_format=3)
     ome = Image.from_zarr(zg)
     multiscales = ome.ome_attributes.multiscales
     if len(multiscales) > 1:
@@ -133,22 +242,9 @@ def _dataset_from_zarr_group(path: Path, **kwargs: Any) -> Dataset:
         [str(axis.name) for axis in multiscale.axes]
     )  # NOTE: str cast needed due to a mismatch in ome_zarr_models with the ome_zarr spec
 
-    def _cast_unit(unit: str | Any | None) -> str | None:
-        if unit is None or isinstance(unit, str):
-            return unit
-        raise ValueError(f"Unsupported unit type: {unit}")
-
-    voxel_unit_list: tuple[str | None, ...] = tuple(
-        [_cast_unit(axis.unit) for axis in multiscale.axes]
+    voxel_unit = _single_voxel_unit(
+        tuple(_cast_unit(axis.unit) for axis in multiscale.axes)
     )
-    if not all(u == voxel_unit_list[0] for u in voxel_unit_list):
-        raise ValueError(
-            f"Provided zarr has differing units {voxel_unit_list}, these should all be equal."
-        ) from None
-    if voxel_unit_list[0] is None:
-        voxel_unit = VoxelUnit.VOXEL
-    else:
-        voxel_unit = VoxelUnit.from_str(voxel_unit_list[0])
 
     # Calculate the voxel size from the transformations
     def extract_vector_scale(

@@ -77,7 +77,11 @@ def test_pyramid_levels_carry_the_voxel_size(_make_dataset):
     """Each level maps into the intrinsic system; a mean level sits at its block's centre."""
     dataset, _ = _make_dataset((64, 64, 64), voxel_size=(2.0, 3.0, 4.0))
     with tempfile.TemporaryDirectory() as tmpdir:
-        ome = _multiscale(_write(dataset, tmpdir, downsample_method="mean"))
+        path = _write(dataset, tmpdir, downsample_method="mean")
+        ome = _multiscale(path)
+        read_back = anu_ctlab_io.Dataset.from_path(path)
+        assert read_back.data.shape == (64, 64, 64)
+        assert read_back.voxel_size == pytest.approx((2.0, 3.0, 4.0))
 
     level_1 = ome["multiscales"][0]["datasets"][1]["coordinateTransformations"]
     assert level_1 == [
@@ -128,6 +132,318 @@ def test_no_affine_means_no_physical_coordinate_system(_make_dataset):
 
     assert [cs["name"] for cs in multiscale["coordinateSystems"]] == ["intrinsic"]
     assert "coordinateTransformations" not in multiscale
+
+
+# ---------------------------------------------------------------------------------------------
+# Round trips
+# ---------------------------------------------------------------------------------------------
+
+
+def test_roundtrip_without_an_affine(_make_dataset):
+    dataset, data = _make_dataset(SHAPE, voxel_size=(2.0, 3.0, 4.0))
+    with tempfile.TemporaryDirectory() as tmpdir:
+        read = anu_ctlab_io.Dataset.from_path(_write(dataset, tmpdir))
+
+        assert read.affine is None
+        assert np.allclose(read.voxel_size, (2.0, 3.0, 4.0))
+        assert read.voxel_unit == anu_ctlab_io.VoxelUnit.MM
+        assert read.dimension_names == ("z", "y", "x")
+        assert np.array_equal(read.data.compute(), data.compute())
+
+
+def test_roundtrip_with_an_affine(_make_dataset, rigid_affine):
+    dataset, data = _make_dataset(
+        SHAPE, voxel_size=(2.0, 3.0, 4.0), affine=rigid_affine
+    )
+    with tempfile.TemporaryDirectory() as tmpdir:
+        read = anu_ctlab_io.Dataset.from_path(_write(dataset, tmpdir))
+
+        assert read.affine is not None
+        assert np.allclose(read.affine, rigid_affine)
+        # The affine must not leak into the voxel size, even though it scales coordinates.
+        assert np.allclose(read.voxel_size, (2.0, 3.0, 4.0))
+        assert np.array_equal(read.data.compute(), data.compute())
+
+
+def test_a_dataset_translation_is_folded_into_the_affine(_make_dataset):
+    """Mango writes a scale-then-translation sequence when the coordinate origin is non-zero.
+
+    This library has no coordinate-origin concept, so that translation has to end up in the
+    affine. Dropping it - the pre-0.6 behaviour - would move the data.
+    """
+    dataset, _ = _make_dataset(SHAPE, voxel_size=(2.0, 2.0, 2.0))
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = _write(dataset, tmpdir)
+
+        metadata = json.loads((path / "zarr.json").read_text())
+        multiscale = metadata["attributes"]["ome"]["multiscales"][0]
+        scale = multiscale["datasets"][0]["coordinateTransformations"][0]
+        multiscale["datasets"][0]["coordinateTransformations"] = [
+            {
+                "type": "sequence",
+                "input": scale["input"],
+                "output": scale["output"],
+                "transformations": [
+                    {"type": "scale", "scale": scale["scale"]},
+                    {"type": "translation", "translation": [10.0, 20.0, 30.0]},
+                ],
+            }
+        ]
+        (path / "zarr.json").write_text(json.dumps(metadata))
+
+        read = anu_ctlab_io.Dataset.from_path(path)
+
+    assert np.allclose(read.voxel_size, (2.0, 2.0, 2.0))
+    assert read.affine is not None
+    expected = np.eye(4)
+    expected[:3, 3] = [10.0, 20.0, 30.0]
+    assert np.allclose(read.affine, expected)
+
+
+def test_unsupported_transform_types_are_rejected(_make_dataset):
+    dataset, _ = _make_dataset(SHAPE)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = _write(dataset, tmpdir)
+
+        metadata = json.loads((path / "zarr.json").read_text())
+        multiscale = metadata["attributes"]["ome"]["multiscales"][0]
+        multiscale["coordinateSystems"].insert(
+            0, dict(multiscale["coordinateSystems"][0], name="physical")
+        )
+        multiscale["coordinateTransformations"] = [
+            {
+                "type": "rotation",
+                "rotation": [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+                "input": {"name": "intrinsic"},
+                "output": {"name": "physical"},
+            }
+        ]
+        (path / "zarr.json").write_text(json.dumps(metadata))
+
+        with pytest.raises(NotImplementedError, match="rotation"):
+            anu_ctlab_io.Dataset.from_path(path)
+
+
+def _patch_multiscale(path, mutate):
+    """Rewrite a written group's multiscale metadata, to build cases we would not write."""
+    metadata = json.loads((Path(path) / "zarr.json").read_text())
+    mutate(metadata["attributes"]["ome"]["multiscales"][0])
+    (Path(path) / "zarr.json").write_text(json.dumps(metadata))
+    return path
+
+
+def test_two_transforms_out_of_intrinsic_are_rejected(_make_dataset, rigid_affine):
+    """Composing them would silently give the product of two unrelated geometries."""
+    dataset, _ = _make_dataset(SHAPE, affine=rigid_affine)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = _write(dataset, tmpdir)
+
+        def mutate(multiscale):
+            physical = multiscale["coordinateTransformations"][0]
+            multiscale["coordinateSystems"].insert(
+                0, dict(multiscale["coordinateSystems"][0], name="anatomical")
+            )
+            multiscale["coordinateTransformations"].append(
+                dict(physical, output={"name": "anatomical"})
+            )
+
+        _patch_multiscale(path, mutate)
+
+        with pytest.raises(NotImplementedError, match="more than one output system"):
+            anu_ctlab_io.Dataset.from_path(path)
+
+
+def test_a_reverse_transform_is_not_composed(_make_dataset, rigid_affine):
+    """A transform *into* the intrinsic system is not ours to apply on the way out."""
+    dataset, _ = _make_dataset(SHAPE, affine=rigid_affine)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = _write(dataset, tmpdir)
+
+        def mutate(multiscale):
+            multiscale["coordinateSystems"].insert(
+                0, dict(multiscale["coordinateSystems"][0], name="anatomical")
+            )
+            multiscale["coordinateTransformations"].append(
+                {
+                    "type": "scale",
+                    "scale": [5.0, 5.0, 5.0],
+                    "input": {"name": "anatomical"},
+                    "output": {"name": "intrinsic"},
+                }
+            )
+
+        _patch_multiscale(path, mutate)
+
+        read = anu_ctlab_io.Dataset.from_path(path)
+
+    assert read.affine is not None
+    assert np.allclose(read.affine, rigid_affine)
+
+
+def test_a_scale_on_the_multiscale_is_read_as_the_voxel_size(_make_dataset):
+    """0.6 does not fix which level carries the voxel size, and both placements occur.
+
+    An identity on the dataset with the scale on the multiscale is exactly the placement this
+    library uses for 0.5; reading it as a voxel size of 1 with the real size hidden in the affine
+    would be wrong in a way nothing downstream could detect.
+    """
+    dataset, _ = _make_dataset(SHAPE)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = _write(dataset, tmpdir)
+
+        def mutate(multiscale):
+            scale = multiscale["datasets"][0]["coordinateTransformations"][0]
+            multiscale["datasets"][0]["coordinateTransformations"] = [
+                {
+                    "type": "identity",
+                    "input": scale["input"],
+                    "output": scale["output"],
+                }
+            ]
+            multiscale["coordinateSystems"].insert(
+                0, dict(multiscale["coordinateSystems"][0], name="physical")
+            )
+            multiscale["coordinateTransformations"] = [
+                {
+                    "type": "scale",
+                    "scale": [2.0, 3.0, 4.0],
+                    "input": {"name": "intrinsic"},
+                    "output": {"name": "physical"},
+                }
+            ]
+
+        _patch_multiscale(path, mutate)
+
+        read = anu_ctlab_io.Dataset.from_path(path)
+
+    assert np.allclose(read.voxel_size, (2.0, 3.0, 4.0))
+    assert read.affine is None
+
+
+def test_scales_on_both_levels_multiply_into_the_voxel_size(_make_dataset):
+    dataset, _ = _make_dataset(SHAPE, voxel_size=(2.0, 2.0, 2.0))
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = _write(dataset, tmpdir)
+
+        def mutate(multiscale):
+            multiscale["coordinateSystems"].insert(
+                0, dict(multiscale["coordinateSystems"][0], name="physical")
+            )
+            multiscale["coordinateTransformations"] = [
+                {
+                    "type": "scale",
+                    "scale": [1.5, 3.0, 5.0],
+                    "input": {"name": "intrinsic"},
+                    "output": {"name": "physical"},
+                }
+            ]
+
+        _patch_multiscale(path, mutate)
+
+        read = anu_ctlab_io.Dataset.from_path(path)
+
+    assert np.allclose(read.voxel_size, (3.0, 6.0, 10.0))
+    assert read.affine is None
+
+
+def test_a_rotating_dataset_transform_is_rejected(_make_dataset, rigid_affine):
+    """Reading the diagonal regardless would give cos(angle) * scale as the voxel size.
+
+    0.6 restricts a dataset to scale/identity/sequence, so the rotation arrives in a sequence.
+    """
+    dataset, _ = _make_dataset(SHAPE)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = _write(dataset, tmpdir)
+
+        def mutate(multiscale):
+            transform = multiscale["datasets"][0]["coordinateTransformations"][0]
+            multiscale["datasets"][0]["coordinateTransformations"] = [
+                {
+                    "type": "sequence",
+                    "input": transform["input"],
+                    "output": transform["output"],
+                    "transformations": [
+                        {"type": "scale", "scale": transform["scale"]},
+                        {
+                            "type": "affine",
+                            "affine": [list(row) for row in rigid_affine[:3, :]],
+                        },
+                    ],
+                }
+            ]
+
+        _patch_multiscale(path, mutate)
+
+        with pytest.raises(NotImplementedError, match="not a scale"):
+            anu_ctlab_io.Dataset.from_path(path)
+
+
+def test_an_undeclared_intrinsic_system_is_rejected(_make_dataset):
+    """Falling back to the last coordinate system here would read the wrong axes and units."""
+    dataset, _ = _make_dataset(SHAPE)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = _write(dataset, tmpdir)
+
+        def mutate(multiscale):
+            multiscale["datasets"][0]["coordinateTransformations"][0]["output"] = (
+                "nonexistent"
+            )
+
+        _patch_multiscale(path, mutate)
+
+        with pytest.raises(ValueError, match="nonexistent"):
+            anu_ctlab_io.Dataset.from_path(path)
+
+
+# ---------------------------------------------------------------------------------------------
+# Interoperability with mango
+# ---------------------------------------------------------------------------------------------
+
+DATA_DIR = Path(__file__).parent / "data"
+
+
+def test_read_mango_written_0_6():
+    """Read a fixture written by mango itself, affine and all.
+
+    See ``tests/data/README.md`` for how it was produced. The transform is a 0.4 rad rotation
+    about x composed with a translation, recorded by mango's ``Registration_Transform`` filter
+    without resampling the voxels.
+    """
+    dataset = anu_ctlab_io.Dataset.from_path(DATA_DIR / "tomoFixture_0_6.ome.zarr")
+
+    assert dataset.data.shape == (6, 8, 10)
+    assert dataset.dimension_names == ("z", "y", "x")
+    assert dataset.voxel_unit == anu_ctlab_io.VoxelUnit.MM
+    # z, y, x - the same order as dimension_names, taken from the OME scale.
+    assert np.allclose(dataset.voxel_size, (0.125, 0.25, 0.5))
+    assert dataset._datatype == anu_ctlab_io.DataType.TOMO
+
+    cos, sin = np.cos(0.4), np.sin(0.4)
+    expected = np.eye(4)
+    expected[:3, :3] = [[1.0, 0.0, 0.0], [0.0, cos, sin], [0.0, -sin, cos]]
+    expected[:3, 3] = [3.0, -2.0, 1.5]
+    assert dataset.affine is not None
+    assert np.allclose(dataset.affine, expected)
+
+
+def test_mango_0_6_survives_a_rewrite():
+    """mango -> this library -> disk must preserve the geometry exactly.
+
+    The point of 0.6 support: a registered dataset can pass through here without losing its
+    transform, which is what happens on every other format.
+    """
+    source = anu_ctlab_io.Dataset.from_path(DATA_DIR / "tomoFixture_0_6.ome.zarr")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        rewritten = anu_ctlab_io.Dataset.from_path(_write(source, tmpdir))
+
+        assert np.allclose(rewritten.affine, source.affine)
+        assert np.allclose(rewritten.voxel_size, source.voxel_size)
+        assert rewritten.voxel_unit == source.voxel_unit
+        assert rewritten.dimension_names == source.dimension_names
+        # Inside the block: Dataset.data is lazy, so computing it after the temporary
+        # directory is removed silently yields zeros rather than failing.
+        assert np.array_equal(rewritten.data.compute(), source.data.compute())
 
 
 # ---------------------------------------------------------------------------------------------
