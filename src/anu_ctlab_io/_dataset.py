@@ -1,33 +1,16 @@
 from abc import ABC, abstractmethod
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, NoReturn, Self, cast
+from typing import Any, Self, cast
 
 import dask.array as da
 import numpy as np
 from dask.delayed import Delayed
 
 from anu_ctlab_io._datatype import DataType, StorageDType
-from anu_ctlab_io._format import Format, infer_format
+from anu_ctlab_io._format import read, write
 from anu_ctlab_io._parse_history import History, HistoryValue
 from anu_ctlab_io._voxel_properties import VoxelUnit
-
-# dataset_to_netcdf would write these dataset_to_zarr options as attributes.
-_ZARR_ONLY_KWARGS = frozenset(
-    {
-        "ome_zarr_version",
-        "max_shard_size_mb",
-        "chunk_size_mb",
-        "chunks",
-        "shards",
-        "create_array_kwargs",
-        "dimension_separator_threshold",
-        "input_aligned_chunks",
-        "multiscale",
-        "downsample_method",
-        "slice_thumbnails",
-    }
-)
 
 
 class AbstractDataset(ABC):
@@ -95,13 +78,6 @@ class Dataset(AbstractDataset):
     _history: History
     _affine: np.ndarray | None
 
-    @staticmethod
-    def _raise_missing_extra(module: str, extra: str, cause: ImportError) -> NoReturn:
-        raise ImportError(
-            f"{module} is missing. Please install with the '{extra}' extra: "
-            f"pip install anu-ctlab-io[{extra}]"
-        ) from cause
-
     def __init__(
         self,
         data: da.Array,
@@ -165,33 +141,7 @@ class Dataset(AbstractDataset):
         :param path: The ``path`` to read data from.
         :rtype: :any:`Dataset`
         """
-        if isinstance(path, str):
-            path = Path(path)
-
-        def _from_netcdf() -> Dataset:
-            try:
-                from anu_ctlab_io.netcdf import dataset_from_netcdf
-            except ImportError as e:
-                cls._raise_missing_extra("anu_ctlab_io.netcdf", "netcdf", e)
-            return dataset_from_netcdf(path, parse_history=parse_history, **kwargs)
-
-        def _from_zarr() -> Dataset:
-            try:
-                from anu_ctlab_io.zarr import dataset_from_zarr
-            except ImportError as e:
-                cls._raise_missing_extra("anu_ctlab_io.zarr", "zarr", e)
-            return dataset_from_zarr(path, parse_history=parse_history, **kwargs)
-
-        match infer_format(path) if filetype == "auto" else Format(filetype):
-            case Format.NETCDF:
-                return _from_netcdf()
-            case Format.ZARR:
-                return _from_zarr()
-
-        raise ValueError(
-            "Unable to construct Dataset from given `path`, perhaps specify `filetype`?",
-            path,
-        )
+        return read(Path(path), filetype, parse_history=parse_history, **kwargs)
 
     def to_path(
         self,
@@ -219,56 +169,13 @@ class Dataset(AbstractDataset):
             a :any:`dask.delayed.Delayed` for deferred execution.
         :param kwargs: Additional keyword arguments passed to the format-specific writer.
         """
-        if isinstance(path, str):
-            path = Path(path)
-
-        # Handle dataset_id parameter
-        if dataset_id == "auto":
-            resolved_dataset_id = self._dataset_id
-        else:
-            resolved_dataset_id = dataset_id
-
-        # Add resolved dataset_id to kwargs if not already present
-        if "dataset_id" not in kwargs:
-            kwargs["dataset_id"] = resolved_dataset_id
-
-        def _to_netcdf() -> Delayed | None:
-            try:
-                from anu_ctlab_io.netcdf import dataset_to_netcdf
-            except ImportError as e:
-                self._raise_missing_extra("anu_ctlab_io.netcdf", "netcdf", e)
-            netcdf_kwargs = {
-                k: v for k, v in kwargs.items() if k not in _ZARR_ONLY_KWARGS
-            }
-            return dataset_to_netcdf(self, path, compute=compute, **netcdf_kwargs)
-
-        def _to_zarr() -> Delayed | None:
-            try:
-                from anu_ctlab_io.zarr import dataset_to_zarr
-            except ImportError as e:
-                self._raise_missing_extra("anu_ctlab_io.zarr", "zarr", e)
-            return dataset_to_zarr(self, path, compute=compute, **kwargs)
-
-        def _to_raw() -> Delayed | None:
-            from anu_ctlab_io.raw import dataset_to_raw
-
-            return dataset_to_raw(self, path, compute=compute, **kwargs)
-
-        match (
-            infer_format(path, self._datatype)
-            if filetype == "auto"
-            else Format(filetype)
-        ):
-            case Format.NETCDF:
-                return _to_netcdf()
-            case Format.ZARR:
-                return _to_zarr()
-            case Format.RAW:
-                return _to_raw()
-
-        raise ValueError(
-            "Unable to determine output format from given `path`, perhaps specify `filetype`?",
-            path,
+        return write(
+            self,
+            Path(path),
+            filetype,
+            dataset_id=self._dataset_id if dataset_id == "auto" else dataset_id,
+            compute=compute,
+            **kwargs,
         )
 
     @property

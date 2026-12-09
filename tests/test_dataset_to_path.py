@@ -6,8 +6,7 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from anu_ctlab_io._dataset import _ZARR_ONLY_KWARGS
-from anu_ctlab_io._format import Format, infer_format
+from anu_ctlab_io._format import _ZARR_ONLY_KWARGS, Format, infer_format
 
 try:
     import anu_ctlab_io.netcdf
