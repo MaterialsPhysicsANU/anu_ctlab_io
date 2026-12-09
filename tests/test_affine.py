@@ -97,7 +97,8 @@ def test_writing_an_affine_to_a_plain_array_warns(_make_dataset, rigid_affine):
 
 
 @pytest.mark.skipif(not _HAS_ZARR, reason="Requires 'zarr' extra")
-def test_writing_without_an_affine_does_not_warn(_make_dataset):
+@pytest.mark.parametrize("version", ["0.5", "0.6"])
+def test_writing_without_an_affine_does_not_warn(_make_dataset, version):
     """The warning must be about losing something, not about the format."""
     dataset, _ = _make_dataset(SHAPE)
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -108,5 +109,5 @@ def test_writing_without_an_affine_does_not_warn(_make_dataset):
             anu_ctlab_io.zarr.dataset_to_zarr(
                 dataset,
                 Path(tmpdir) / "out.zarr",
-                ome_zarr_version=OMEZarrVersion.v05,
+                ome_zarr_version=OMEZarrVersion(version),
             )

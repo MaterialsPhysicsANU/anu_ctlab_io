@@ -43,6 +43,11 @@ class OMEZarrVersion(Enum):
     """OME-Zarr specification version to use when writing."""
 
     v05 = "0.5"
+    v06 = "0.6"
+    """`OME-Zarr 0.6 <https://ngff.openmicroscopy.org/specifications/0.6/>`_.
+
+    Unlike :any:`OMEZarrVersion.v05`, this can store a :any:`Dataset.affine`.
+    """
 
 
 @dataclass(frozen=True)
@@ -95,7 +100,34 @@ def _build_ome_attrs(
     ome_zarr_version: OMEZarrVersion,
     levels: Sequence[_OMELevel],
 ) -> dict[str, Any]:
-    """Build the ``ome`` group attribute; 0.5 puts the voxel size on the multiscale."""
+    """Build the ``ome`` group attribute for the requested specification version."""
+    ndim = len(dimension_names)
+    # TODO: 2.0.0 Drop this once voxel_size/voxel_unit are per-dimension
+    voxel_size = tuple(float(v) for v in dataset.voxel_size)[:ndim]
+    affine = dataset.affine
+    if affine is not None and affine.shape != (ndim + 1, ndim + 1):
+        raise ValueError(
+            f"affine has shape {affine.shape}, but the data being written has {ndim} "
+            f"dimensions {dimension_names} and so needs an affine of shape "
+            f"{(ndim + 1, ndim + 1)}. An affine cannot be truncated to fewer dimensions."
+        ) from None
+    unit = dataset.voxel_unit.to_full_name()
+
+    if ome_zarr_version is OMEZarrVersion.v06:
+        # Lazy so an ome-zarr-models without 0.6 support costs only 0.6, not all Zarr support.
+        from anu_ctlab_io.zarr import _ome_0_6
+
+        return _ome_0_6.build_ome_attrs(
+            dimension_names=dimension_names,
+            voxel_unit=unit,
+            voxel_size=voxel_size,
+            affine=affine,
+            levels=levels,
+        )
+
+    # 0.5: the voxel size goes on the multiscale and the datasets carry only the pyramid
+    # factors. This is the opposite placement from 0.6, and is kept as-is for compatibility
+    # with data already written.
     datasets = []
     for level in levels:
         scale = VectorScale(type="scale", scale=list(level.scale))
@@ -112,14 +144,11 @@ def _build_ome_attrs(
         datasets.append(
             OMEDataset(path=level.path, coordinateTransformations=transforms)
         )
-    unit = dataset.voxel_unit.to_full_name()
     multiscale = Multiscale(
         name="",
         axes=[Axis(name=name, type="space", unit=unit) for name in dimension_names],
         datasets=tuple(datasets),
-        coordinateTransformations=(
-            VectorScale(type="scale", scale=[float(v) for v in dataset.voxel_size]),
-        ),
+        coordinateTransformations=(VectorScale(type="scale", scale=list(voxel_size)),),
     )
     return {
         "version": ome_zarr_version.value,
