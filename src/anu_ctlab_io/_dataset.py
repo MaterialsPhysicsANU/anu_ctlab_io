@@ -1,8 +1,7 @@
 import warnings
-from abc import ABC, abstractmethod
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Self, cast
+from typing import Any, cast
 
 import dask.array as da
 import numpy as np
@@ -19,54 +18,7 @@ _HISTORY_MUTATION_DEPRECATED = (
 )
 
 
-class AbstractDataset(ABC):
-    @classmethod
-    @abstractmethod
-    def from_path(
-        cls, path: Path, *, parse_history: bool = True, **kwargs: Any
-    ) -> Self:
-        pass
-
-    @abstractmethod
-    def to_path(
-        self, path: Path, *, filetype: str = "auto", compute: bool = True, **kwargs: Any
-    ) -> Delayed | None:
-        pass
-
-    @property
-    @abstractmethod
-    def voxel_size(self) -> tuple[np.float32, np.float32, np.float32]: ...
-
-    @property
-    @abstractmethod
-    def voxel_unit(self) -> VoxelUnit: ...
-
-    @property
-    @abstractmethod
-    def dimension_names(self) -> tuple[str, ...]: ...
-
-    @property
-    @abstractmethod
-    def history(self) -> History: ...
-
-    @property
-    @abstractmethod
-    def mask_value(self) -> StorageDType | None: ...
-
-    @property
-    @abstractmethod
-    def data(self) -> da.Array: ...
-
-    @property
-    @abstractmethod
-    def mask(self) -> da.Array: ...
-
-    @property
-    @abstractmethod
-    def masked_data(self) -> da.Array: ...
-
-
-class Dataset(AbstractDataset):
+class Dataset:
     """A :any:`Dataset`, containing the data and metadata read from one of the ANU CTLab file formats.
 
     :any:`Dataset`\\ s are the primary interface to the :py:mod:`anu_ctlab_io` package, and should generally be
@@ -409,6 +361,3 @@ class Dataset(AbstractDataset):
             dataset_id=new_dataset_id,
             affine=affine,
         )
-
-
-AbstractDataset.register(Dataset)
