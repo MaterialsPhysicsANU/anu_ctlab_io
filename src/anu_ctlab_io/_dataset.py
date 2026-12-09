@@ -1,3 +1,4 @@
+import warnings
 from abc import ABC, abstractmethod
 from copy import deepcopy
 from pathlib import Path
@@ -11,6 +12,11 @@ from anu_ctlab_io._datatype import DataType, StorageDType
 from anu_ctlab_io._format import read, write
 from anu_ctlab_io._parse_history import History, HistoryValue
 from anu_ctlab_io._voxel_properties import VoxelUnit
+
+_HISTORY_MUTATION_DEPRECATED = (
+    "Changing a Dataset's history in place is deprecated; use Dataset.from_modified with "
+    "history_entry and history_key instead."
+)
 
 
 class AbstractDataset(ABC):
@@ -288,44 +294,23 @@ class Dataset(AbstractDataset):
         )
 
     def add_to_history(self, key: str, value: HistoryValue) -> None:
-        """Add an entry to the dataset's history metadata.
+        """Add an entry to the dataset's history metadata, in place.
 
-        This method mutates the dataset in-place by adding a new history entry.
-        The history will be automatically serialized when writing to NetCDF or Zarr formats.
-
-        :param key: The history key/identifier. Convention is to use timestamps
-            (e.g., "20260128_150530_crop") but any string is valid.
-        :param value: The history entry value. Can be a dict with operation details
-            (recommended) or a string. Dicts will be serialized to structured format.
-
-        Example::
-
-            ds = Dataset.from_path("data.nc")
-            ds.add_to_history("20260128_crop", {
-                "operation": "crop",
-                "z_range": [10, 50],
-                "reason": "Focus on region of interest"
-            })
-            ds.to_path("cropped.nc")  # History is preserved
+        .. deprecated:: 1.3.0
+            Use :any:`Dataset.from_modified` with ``history_entry`` and ``history_key``, which
+            leaves this dataset unchanged.
         """
+        warnings.warn(_HISTORY_MUTATION_DEPRECATED, DeprecationWarning, stacklevel=2)
         self._history[key] = value
 
     def update_history(self, entries: dict[str, HistoryValue]) -> None:
-        """Update the dataset's history with multiple entries at once.
+        """Add several entries to the dataset's history metadata, in place.
 
-        This method mutates the dataset in-place by adding multiple history entries.
-        Equivalent to calling :any:`add_to_history` multiple times.
-
-        :param entries: Dictionary of history entries to add. Keys are history identifiers,
-            values are the entry data (dicts or strings).
-
-        Example::
-
-            ds.update_history({
-                "20260128_150530_crop": {"operation": "crop", "z_range": [10, 50]},
-                "20260128_150545_filter": {"operation": "gaussian_filter", "sigma": 2.0}
-            })
+        .. deprecated:: 1.3.0
+            Use :any:`Dataset.from_modified` with ``history_entry`` and ``history_key``, which
+            leaves this dataset unchanged.
         """
+        warnings.warn(_HISTORY_MUTATION_DEPRECATED, DeprecationWarning, stacklevel=2)
         self._history.update(entries)
 
     @classmethod
