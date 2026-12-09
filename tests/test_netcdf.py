@@ -97,3 +97,14 @@ def test_read_netcdf_can_treat_each_block_as_one_chunk(tmp_path):
     assert dataset.data.chunks == ((4, 4), (8,), (10,))
     assert (dataset.data[:4] == 0).all()
     assert (dataset.data[4:] == 1).all()
+
+
+def test_read_tiled_netcdf_raises(tmp_path):
+    path = tmp_path / "tomo_nc"
+    path.mkdir()
+    with nc4.Dataset(path / "block00000000.nc", "w", format="NETCDF4") as ncfile:
+        ncfile.createDimension("num_voxels", 8)
+        ncfile.createVariable("block_data", "u2", ("num_voxels",))
+
+    with pytest.raises(NotImplementedError, match="tiled_block_format"):
+        anu_ctlab_io.Dataset.from_path(path, parse_history=False)

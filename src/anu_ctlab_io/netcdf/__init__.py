@@ -109,6 +109,9 @@ def _read_netcdf(
     if os.path.isdir(path):
         possible_files = [os.path.join(path, p) for p in os.listdir(path)]
         files = sorted(list(filter(os.path.isfile, possible_files)))
+        # A tiled block fails in open_mfdataset with an error that does not name the cause.
+        with _open_with_any_engine(xr.open_dataset, files[0]) as first_block:
+            _reject_tiled(first_block)
         return _open_with_any_engine(
             xr.open_mfdataset,
             files,
@@ -121,7 +124,18 @@ def _read_netcdf(
             data_vars=[f"{datatype}"],
             **kwargs,
         )
-    return _open_with_any_engine(xr.open_dataset, path, mask_and_scale=False, **kwargs)
+    return _reject_tiled(
+        _open_with_any_engine(xr.open_dataset, path, mask_and_scale=False, **kwargs)
+    )
+
+
+def _reject_tiled(dataset: xr.Dataset) -> xr.Dataset:
+    if "block_data" in dataset.variables:
+        raise NotImplementedError(
+            "Tiled NetCDF (mango's tiled_block_format) is not supported. "
+            "Export the data again from mango with tiled_block_format set to false."
+        )
+    return dataset
 
 
 def _open_with_any_engine(
