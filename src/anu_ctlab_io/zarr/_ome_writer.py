@@ -29,12 +29,14 @@ from anu_ctlab_io.zarr._layout import (
     _resolve_zarr_layout,
 )
 from anu_ctlab_io.zarr._multiscale import (
+    DownsampleFactors,
     DownsampleMethod,
     _build_direct_ome_zarr_write,
     _chunk_grid_preserves_downsample_alignment,
     _downsampled_chunks,
     _downsampled_shape,
     _safe_downsample_rechunk_shape,
+    downsample_factors,
 )
 
 logger = logging.getLogger(__name__)
@@ -73,14 +75,19 @@ class _OMELevel:
 
 
 def _ome_levels(
-    level_shapes: Sequence[ChunkShape], downsample_method: DownsampleMethod
+    level_shapes: Sequence[ChunkShape],
+    downsample_method: DownsampleMethod,
+    downsample_factors: DownsampleFactors,
 ) -> list[_OMELevel]:
     ndim = len(level_shapes[0])
     levels = [_OMELevel("0", (1.0,) * ndim, None)]
     factors = [1] * ndim
     for level, previous_shape in enumerate(level_shapes[:-1], start=1):
         # Downsampling leaves size-1 axes unchanged.
-        factors = [f * min(2, s) for f, s in zip(factors, previous_shape, strict=True)]
+        factors = [
+            f * min(d, s)
+            for f, d, s in zip(factors, downsample_factors, previous_shape, strict=True)
+        ]
         # Strided samples keep the first voxel of each block, so they stay aligned
         # with level 0. Mean and mode summarise the whole block, so they sit at
         # its centre.
@@ -244,6 +251,7 @@ def _write_ome_zarr_group(
 
     ndim = data_array.ndim
     dimension_names = dataset.dimension_names[:ndim]
+    factors = downsample_factors(dimension_names)
 
     level_chunks, level_subchunks = _resolve_zarr_layout(
         shape=data_array.shape,
@@ -282,20 +290,22 @@ def _write_ome_zarr_group(
         current_shape, current_chunks = data_array.shape, data_array.chunks
         current_layout = (level_chunks, level_subchunks)
         while prod(current_shape) > level_0_store_unit_elements:
-            if not _chunk_grid_preserves_downsample_alignment(current_chunks):
+            if not _chunk_grid_preserves_downsample_alignment(current_chunks, factors):
                 current_chunks = normalize_chunks(  # type: ignore[no-untyped-call]
-                    _safe_downsample_rechunk_shape(current_shape, current_layout[0]),
+                    _safe_downsample_rechunk_shape(
+                        current_shape, current_layout[0], factors
+                    ),
                     current_shape,
                 )
-            current_chunks = _downsampled_chunks(current_chunks)
-            next_shape = _downsampled_shape(current_shape)
+            current_chunks = _downsampled_chunks(current_chunks, factors)
+            next_shape = _downsampled_shape(current_shape, factors)
             current_layout = _resolve_ome_level_layout(
                 level_shape=next_shape,
                 chunk_grid=current_chunks,
                 chunks=chunks,
                 subchunks=subchunks,
                 rechunk_before_store=rechunk_before_store,
-                preferred_chunks=_downsampled_shape(current_layout[0]),
+                preferred_chunks=_downsampled_shape(current_layout[0], factors),
             )
             level_specs.append(_OMELevelSpec(next_shape, *current_layout))
             current_shape = next_shape
@@ -313,7 +323,7 @@ def _write_ome_zarr_group(
         dataset,
         dimension_names,
         ome_zarr_version,
-        _ome_levels([spec.shape for spec in level_specs], downsample_method),
+        _ome_levels([spec.shape for spec in level_specs], downsample_method, factors),
         downsample_method,
     )
 
@@ -343,4 +353,5 @@ def _write_ome_zarr_group(
         [spec.shape for spec in level_specs],
         [spec.layout for spec in level_specs],
         downsample_method,
+        factors,
     )

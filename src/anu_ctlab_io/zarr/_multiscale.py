@@ -16,6 +16,7 @@ from dask.delayed import Delayed, delayed
 from anu_ctlab_io.zarr._layout import ChunkShape
 
 type DownsampleMethod = Literal["strided", "mean", "mode"]
+type DownsampleFactors = tuple[int, ...]
 
 # Source elements downsampled at once, bounding temporary memory for large blocks.
 _DOWNSAMPLE_SLAB_ELEMENTS = 2**24
@@ -24,41 +25,55 @@ _DOWNSAMPLE_SLAB_ELEMENTS = 2**24
 _DOWNSAMPLE_READ_ELEMENTS = 2**28
 
 
+def downsample_factors(dimension_names: Sequence[str]) -> DownsampleFactors:
+    """Per-axis downsampling factors: a channel axis keeps every channel."""
+    return tuple(1 if name == "c" else 2 for name in dimension_names)
+
+
 def _chunk_grid_preserves_downsample_alignment(
     chunks: tuple[tuple[int, ...], ...],
+    factors: DownsampleFactors,
 ) -> bool:
-    """Return whether each chunk starts on a global 2x downsampling boundary."""
-    for axis_chunks in chunks:
+    """Return whether each chunk starts on a global downsampling boundary."""
+    for axis_chunks, factor in zip(chunks, factors, strict=True):
         if not axis_chunks:
             return False
         if any(int(chunk) <= 0 for chunk in axis_chunks):
             return False
-        if any(int(chunk) % 2 for chunk in axis_chunks[:-1]):
+        if any(int(chunk) % factor for chunk in axis_chunks[:-1]):
             return False
     return True
 
 
 def _downsampled_chunks(
     chunks: tuple[tuple[int, ...], ...],
+    factors: DownsampleFactors,
 ) -> tuple[tuple[int, ...], ...]:
     return tuple(
-        tuple((int(chunk) + 1) // 2 for chunk in axis_chunks) for axis_chunks in chunks
+        tuple(-(-int(chunk) // factor) for chunk in axis_chunks)
+        for axis_chunks, factor in zip(chunks, factors, strict=True)
     )
 
 
-def _downsampled_shape(shape: ChunkShape) -> ChunkShape:
-    return tuple((axis_size + 1) // 2 for axis_size in shape)
+def _downsampled_shape(shape: ChunkShape, factors: DownsampleFactors) -> ChunkShape:
+    return tuple(
+        -(-axis_size // factor)
+        for axis_size, factor in zip(shape, factors, strict=True)
+    )
 
 
 def _safe_downsample_rechunk_shape(
     shape: ChunkShape,
     preferred_chunks: ChunkShape,
+    factors: DownsampleFactors,
 ) -> ChunkShape:
     return tuple(
         axis_size
         if preferred_chunk >= axis_size
-        else max(2, preferred_chunk - preferred_chunk % 2)
-        for axis_size, preferred_chunk in zip(shape, preferred_chunks, strict=True)
+        else max(factor, preferred_chunk - preferred_chunk % factor)
+        for axis_size, preferred_chunk, factor in zip(
+            shape, preferred_chunks, factors, strict=True
+        )
     )
 
 
@@ -70,37 +85,40 @@ def _cast_mean_downsampled_block(block: np.ndarray, dtype: np.dtype[Any]) -> np.
     return block.astype(dtype)
 
 
-def _downsample_block_by_two(
+def _downsample_block(
     block: np.ndarray,
     method: DownsampleMethod,
+    factors: DownsampleFactors,
 ) -> np.ndarray:
     if method == "strided":
-        return block[(slice(None, None, 2),) * block.ndim]
+        return block[tuple(slice(None, None, factor) for factor in factors)]
 
-    output = np.empty(_downsampled_block_shape(block), dtype=block.dtype)
-    rows = _downsample_slab_rows(block.shape, _DOWNSAMPLE_SLAB_ELEMENTS)
+    output = np.empty(_downsampled_shape(block.shape, factors), dtype=block.dtype)
+    rows = _downsample_slab_rows(block.shape, _DOWNSAMPLE_SLAB_ELEMENTS, factors[0])
     for start in range(0, output.shape[0], rows):
         stop = min(start + rows, output.shape[0])
-        output[start:stop] = _downsample_slab_by_two(
-            block[2 * start : 2 * stop], method
+        output[start:stop] = _downsample_slab(
+            block[factors[0] * start : factors[0] * stop], method, factors
         )
     return output
 
 
-def _downsample_slab_by_two(
+def _downsample_slab(
     block: np.ndarray,
     method: Literal["mean", "mode"],
+    factors: DownsampleFactors,
 ) -> np.ndarray:
     if method == "mode":
-        return _downsample_block_mode(block)
+        return _downsample_block_mode(block, factors)
 
-    downsampled = _downsample_block_mean(block)
+    downsampled = _downsample_block_mean(block, factors)
     return _cast_mean_downsampled_block(downsampled, np.dtype(block.dtype))
 
 
 def _downsample_slab_rows(
     source_shape: ChunkShape,
     slab_elements: int,
+    row_factor: int,
     source_row_alignment: int = 1,
 ) -> int:
     """Return the number of output rows (axis 0) to downsample per slab.
@@ -112,37 +130,37 @@ def _downsample_slab_rows(
     source_rows = max(
         source_row_alignment, source_rows - source_rows % source_row_alignment
     )
-    return max(1, source_rows // 2)
-
-
-def _downsampled_block_shape(block: np.ndarray) -> ChunkShape:
-    return tuple((axis_size + 1) // 2 for axis_size in block.shape)
+    return max(1, source_rows // row_factor)
 
 
 def _downsample_offset_parts(
     block: np.ndarray,
+    factors: DownsampleFactors,
 ) -> list[tuple[np.ndarray, tuple[slice, ...]]]:
     parts = []
-    for offsets in np.ndindex((2,) * block.ndim):
-        part_index = tuple(slice(int(offset), None, 2) for offset in offsets)
+    for offsets in np.ndindex(factors):
+        part_index = tuple(
+            slice(int(offset), None, factor)
+            for offset, factor in zip(offsets, factors, strict=True)
+        )
         part = block[part_index]
         parts.append((part, tuple(slice(0, axis_size) for axis_size in part.shape)))
     return parts
 
 
-def _downsample_block_mean(block: np.ndarray) -> np.ndarray:
-    output_shape = _downsampled_block_shape(block)
+def _downsample_block_mean(block: np.ndarray, factors: DownsampleFactors) -> np.ndarray:
+    output_shape = _downsampled_shape(block.shape, factors)
     total = np.zeros(output_shape, dtype=np.float64)
     count = np.zeros(output_shape, dtype=np.uint8)
-    for part, part_slice in _downsample_offset_parts(block):
+    for part, part_slice in _downsample_offset_parts(block, factors):
         total[part_slice] += part
         count[part_slice] += 1
     return cast(np.ndarray, total / count)
 
 
-def _downsample_block_mode(block: np.ndarray) -> np.ndarray:
-    output_shape = _downsampled_block_shape(block)
-    parts = _downsample_offset_parts(block)
+def _downsample_block_mode(block: np.ndarray, factors: DownsampleFactors) -> np.ndarray:
+    output_shape = _downsampled_shape(block.shape, factors)
+    parts = _downsample_offset_parts(block, factors)
     values = np.empty((len(parts), *output_shape), dtype=block.dtype)
     valid = np.zeros((len(parts), *output_shape), dtype=bool)
     for index, (part, part_slice) in enumerate(parts):
@@ -150,7 +168,7 @@ def _downsample_block_mode(block: np.ndarray) -> np.ndarray:
         values[destination] = part
         valid[destination] = True
 
-    # Keep a running best (highest count, then smallest value) over the 2**ndim
+    # Keep a running best (highest count, then smallest value) over the prod(factors)
     # candidates. The first candidate is always valid, so invalid candidates
     # (count 0) never win.
     best_values: np.ndarray = values[0].copy()
@@ -201,20 +219,26 @@ def _chunk_grid_aligns_with_storage(
     return True
 
 
-def _downsample_region_by_two(region: tuple[slice, ...]) -> tuple[slice, ...]:
+def _downsample_region(
+    region: tuple[slice, ...], factors: DownsampleFactors
+) -> tuple[slice, ...]:
     return tuple(
-        slice(cast(int, item.start) // 2, (cast(int, item.stop) + 1) // 2)
-        for item in region
+        slice(cast(int, item.start) // factor, -(-cast(int, item.stop) // factor))
+        for item, factor in zip(region, factors, strict=True)
     )
 
 
 def _upsampled_source_region(
     region: tuple[slice, ...],
     source_shape: ChunkShape,
+    factors: DownsampleFactors,
 ) -> tuple[slice, ...]:
     return tuple(
-        slice(cast(int, item.start) * 2, min(cast(int, item.stop) * 2, axis_size))
-        for item, axis_size in zip(region, source_shape, strict=True)
+        slice(
+            cast(int, item.start) * factor,
+            min(cast(int, item.stop) * factor, axis_size),
+        )
+        for item, axis_size, factor in zip(region, source_shape, factors, strict=True)
     )
 
 
@@ -223,6 +247,7 @@ def _write_multiscale_prefix_block(
     arrays: Sequence[zarr.Array[Any]],
     region: tuple[slice, ...],
     method: DownsampleMethod,
+    factors: DownsampleFactors,
 ) -> None:
     """Write one source block to level 0 and aligned in-memory pyramid levels."""
     current_block = block
@@ -230,8 +255,8 @@ def _write_multiscale_prefix_block(
     for level, array in enumerate(arrays):
         array[current_region] = current_block
         if level < len(arrays) - 1:
-            current_block = _downsample_block_by_two(current_block, method)
-            current_region = _downsample_region_by_two(current_region)
+            current_block = _downsample_block(current_block, method, factors)
+            current_region = _downsample_region(current_region, factors)
 
 
 def _write_downsampled_zarr_region(
@@ -240,32 +265,38 @@ def _write_downsampled_zarr_region(
     source_shape: ChunkShape,
     destination_region: tuple[slice, ...],
     method: DownsampleMethod,
+    factors: DownsampleFactors,
     _dependency: Any,
 ) -> None:
     """Read a source Zarr region, downsample it, and write one destination region."""
     source = zarr.open_array(source_path, mode="r")
     destination = zarr.open_array(destination_path, mode="r+")
-    source_region = _upsampled_source_region(destination_region, source_shape)
+    source_region = _upsampled_source_region(destination_region, source_shape, factors)
     source_region_shape = tuple(
         cast(int, item.stop) - cast(int, item.start) for item in source_region
     )
-    output = np.empty(_downsampled_shape(source_region_shape), dtype=destination.dtype)
-    # Read the 2**ndim times larger source region in pieces to bound memory.
-    for tile in _source_read_tiles(source, source_region):
-        output_tile = tuple(
+    output = np.empty(
+        _downsampled_shape(source_region_shape, factors), dtype=destination.dtype
+    )
+    # Read the prod(factors) times larger source region in pieces to bound memory.
+    for tile in _source_read_tiles(source, source_region, factors):
+        tile_origin = tuple(
             slice(
-                (cast(int, item.start) - cast(int, region_item.start)) // 2,
-                (cast(int, item.stop) - cast(int, region_item.start) + 1) // 2,
+                cast(int, item.start) - cast(int, region_item.start),
+                cast(int, item.stop) - cast(int, region_item.start),
             )
             for item, region_item in zip(tile, source_region, strict=True)
         )
-        output[output_tile] = _downsample_block_by_two(np.asarray(source[tile]), method)
+        output[_downsample_region(tile_origin, factors)] = _downsample_block(
+            np.asarray(source[tile]), method, factors
+        )
     destination[destination_region] = output
 
 
 def _source_read_tiles(
     source: zarr.Array[Any],
     region: tuple[slice, ...],
+    factors: DownsampleFactors,
 ) -> list[tuple[slice, ...]]:
     """Split a source region into pieces to read and downsample separately.
 
@@ -273,10 +304,13 @@ def _source_read_tiles(
     request, but fetches a partial shard chunk by chunk, which is much slower.
     Memory is bounded by the shard size, which the destination region needs
     anyway. Other sources are read in slabs of whole chunk rows along axis 0.
-    Every piece starts at an even offset, so each downsamples independently.
+    Every piece starts at a multiple of its axis factor, so each downsamples
+    independently.
     """
     shards = source.shards
-    if shards is not None and all(size % 2 == 0 for size in shards):
+    if shards is not None and all(
+        size % factor == 0 for size, factor in zip(shards, factors, strict=True)
+    ):
         return list(
             itertools.product(
                 *(
@@ -291,7 +325,9 @@ def _source_read_tiles(
     )
     chunks = source.chunks
     alignment = chunks[0] if prod(chunks) <= _DOWNSAMPLE_READ_ELEMENTS else 1
-    rows = 2 * _downsample_slab_rows(region_shape, _DOWNSAMPLE_READ_ELEMENTS, alignment)
+    rows = factors[0] * _downsample_slab_rows(
+        region_shape, _DOWNSAMPLE_READ_ELEMENTS, factors[0], alignment
+    )
     first_row, last_row = cast(int, region[0].start), cast(int, region[0].stop)
     return [
         (slice(row, min(row + rows, last_row)), *region[1:])
@@ -310,14 +346,15 @@ def _direct_multiscale_prefix_level_count(
     level_shapes: Sequence[ChunkShape],
     level_layouts: Sequence[tuple[ChunkShape, ChunkShape | None]],
     source_chunks: tuple[tuple[int, ...], ...],
+    factors: DownsampleFactors,
 ) -> int:
     count = 1
     current_chunks = source_chunks
     while count < len(level_shapes):
-        if not _chunk_grid_preserves_downsample_alignment(current_chunks):
+        if not _chunk_grid_preserves_downsample_alignment(current_chunks, factors):
             break
 
-        next_chunks = _downsampled_chunks(current_chunks)
+        next_chunks = _downsampled_chunks(current_chunks, factors)
         storage_unit = level_layouts[count][0]
         if not _chunk_grid_aligns_with_storage(
             level_shapes[count],
@@ -338,6 +375,7 @@ def _build_direct_ome_zarr_write(
     level_shapes: Sequence[ChunkShape],
     level_layouts: Sequence[tuple[ChunkShape, ChunkShape | None]],
     downsample_method: DownsampleMethod,
+    factors: DownsampleFactors,
 ) -> Delayed:
     """Build explicit delayed tasks for OME-Zarr level writes."""
     write_token = tokenize(str(zarr_path))
@@ -345,6 +383,7 @@ def _build_direct_ome_zarr_write(
         level_shapes,
         level_layouts,
         data_array.chunks,
+        factors,
     )
 
     delayed_blocks = data_array.to_delayed().ravel()  # type: ignore[no-untyped-call]
@@ -354,7 +393,7 @@ def _build_direct_ome_zarr_write(
         cast(
             Delayed,
             delayed(_write_multiscale_prefix_block)(
-                block, prefix_arrays, region, downsample_method
+                block, prefix_arrays, region, downsample_method, factors
             ),
         )
         for block, region in zip(delayed_blocks, block_regions, strict=True)
@@ -377,6 +416,7 @@ def _build_direct_ome_zarr_write(
                     level_shapes[level - 1],
                     destination_region,
                     downsample_method,
+                    factors,
                     barrier,
                 ),
             )
