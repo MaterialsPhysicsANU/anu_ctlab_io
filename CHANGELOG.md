@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Reading takes the voxel size from whichever level carries it, and rejects a dataset transform that is not a scale (optionally with a translation) rather than reading a rotated matrix's diagonal as a voxel size
   - The `zarr` extra now requires `ome-zarr-models>=1.8.0`, the first release carrying 0.6 models
 - Add `Dataset.datatype`, the Mango datatype of the data
+- Add a `level` parameter to `dataset_from_zarr` to read a lower-resolution OME-Zarr multiscale level
 - Raise a clear `NotImplementedError` for mango's tiled NetCDF layout (`tiled_block_format`), which previously failed with an unrelated error
 - Add `Dataset.affine`, an optional coordinate transform applied after the voxel scaling, so a registration transform written by `mango` survives a round trip
   - Only OME-Zarr 0.6 can store it; writing a `Dataset` that has one to any other format discards it with a `TransformNotRepresentableWarning`

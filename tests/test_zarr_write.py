@@ -1568,3 +1568,19 @@ def test_plain_zarr_to_netcdf_requires_datatype():
         read_dataset = anu_ctlab_io.Dataset.from_path(netcdf_path)
         assert read_dataset.data.shape == shape
         assert np.array_equal(read_dataset.data.compute(), data)
+
+
+@pytest.mark.parametrize("version", [OMEZarrVersion.v05, OMEZarrVersion.v06])
+def test_read_multiscale_level(_make_dataset, tmp_path, version):
+    dataset, data = _make_dataset((16, 16, 16), chunks=(4, 4, 4))
+    output_path = tmp_path / "multiscale.zarr"
+    anu_ctlab_io.zarr.dataset_to_zarr(
+        dataset, output_path, ome_zarr_version=version, **_ALIGNED_UNSHARDED
+    )
+
+    level_1 = anu_ctlab_io.Dataset.from_path(output_path, level=1)
+
+    np.testing.assert_array_equal(level_1.data, data[::2, ::2, ::2])
+    np.testing.assert_allclose(level_1.voxel_size, 2 * np.array(dataset.voxel_size))
+    with pytest.raises(ValueError, match="out of range"):
+        anu_ctlab_io.Dataset.from_path(output_path, level=99)

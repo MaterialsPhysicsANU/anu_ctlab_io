@@ -2,7 +2,7 @@
 
 This is an optional extra module, and must be explicitly installed to be used (e.g., ``pip install anu_ctlab_io[zarr]``)."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -28,18 +28,23 @@ ValidTransform = (
 __all__ = ["OMEZarrVersion", "dataset_from_zarr", "dataset_to_zarr"]
 
 
-def dataset_from_zarr(path: Path, **kwargs: Any) -> Dataset:
+def dataset_from_zarr(path: Path, *, level: int = 0, **kwargs: Any) -> Dataset:
     """Loads a :any:`Dataset` from the path to a zarr.
 
     This method is used by :any:`Dataset.from_path`, by preference call that constructor directly.
 
     :param Path: The path to the zarr to be loaded
+    :param level: The OME-Zarr multiscale level to load. Level 0 is full resolution.
     :param kwargs: Currently this method consumes no kwargs, but will pass provided kwargs to ``dask.Array.from_path``."""
     data = zarr.open(path, zarr_format=3)
     if isinstance(data, zarr.Array):
+        if level != 0:
+            raise ValueError(
+                f"level {level} requested, but {path} is a plain zarr array with no multiscale levels."
+            )
         return _dataset_from_zarr_array(path, **kwargs)
     elif isinstance(data, zarr.Group):
-        return _dataset_from_zarr_group(path, **kwargs)
+        return _dataset_from_zarr_group(path, level, **kwargs)
     else:
         raise TypeError(f"Unsupported zarr data type: {type(data)}") from None
 
@@ -76,7 +81,7 @@ def _dataset_from_zarr_array(path: Path, **kwargs: Any) -> Dataset:
     )
 
 
-def _dataset_from_zarr_group(path: Path, **kwargs: Any) -> Dataset:
+def _dataset_from_zarr_group(path: Path, level: int, **kwargs: Any) -> Dataset:
     zg = zarr.open_group(path, zarr_format=3)
 
     # Dispatch before validating: the version-specific models pin `version` to a literal, so
@@ -85,8 +90,16 @@ def _dataset_from_zarr_group(path: Path, **kwargs: Any) -> Dataset:
     ome_attrs = zg.attrs.get("ome")
     version = ome_attrs.get("version") if isinstance(ome_attrs, Mapping) else None
     if version == "0.6":
-        return _dataset_from_ome_0_6_group(path, zg, **kwargs)
-    return _dataset_from_ome_0_5_group(path, zg, **kwargs)
+        return _dataset_from_ome_0_6_group(path, zg, level, **kwargs)
+    return _dataset_from_ome_0_5_group(path, zg, level, **kwargs)
+
+
+def _multiscale_level(datasets: Sequence[Any], level: int) -> Any:
+    if not 0 <= level < len(datasets):
+        raise ValueError(
+            f"level {level} is out of range: the zarr has {len(datasets)} multiscale levels."
+        )
+    return datasets[level]
 
 
 def _mango_metadata(
@@ -119,7 +132,9 @@ def _mango_metadata(
     )
 
 
-def _dataset_from_ome_0_6_group(path: Path, zg: zarr.Group, **kwargs: Any) -> Dataset:
+def _dataset_from_ome_0_6_group(
+    path: Path, zg: zarr.Group, level: int, **kwargs: Any
+) -> Dataset:
     """Read an OME-Zarr 0.6 image group."""
     from ome_zarr_models.v06.coordinate_transforms import Identity
 
@@ -138,7 +153,7 @@ def _dataset_from_ome_0_6_group(path: Path, zg: zarr.Group, **kwargs: Any) -> Da
         ) from None
 
     multiscale = multiscales[0]
-    dataset = multiscale.datasets[0]
+    dataset = _multiscale_level(multiscale.datasets, level)
     data = da.from_zarr(path, component=dataset.path, **kwargs)  # type: ignore[no-untyped-call]
 
     # In 0.6 the axes live on the coordinate systems rather than the multiscale.
@@ -224,7 +239,9 @@ def _single_voxel_unit(units: tuple[str | None, ...]) -> VoxelUnit:
     return VoxelUnit.from_str(units[0])
 
 
-def _dataset_from_ome_0_5_group(path: Path, zg: zarr.Group, **kwargs: Any) -> Dataset:
+def _dataset_from_ome_0_5_group(
+    path: Path, zg: zarr.Group, level: int, **kwargs: Any
+) -> Dataset:
     from ome_zarr_models.v05.image import Image
 
     ome = Image.from_zarr(zg)
@@ -234,11 +251,8 @@ def _dataset_from_ome_0_5_group(path: Path, zg: zarr.Group, **kwargs: Any) -> Da
             "Only single multiscale images are currently supported."
         ) from None
 
-    # Extract the first multiscale and first dataset
-    # These are guaranteed to exist by ome_zarr_metadata validation
-    # Assumes the first dataset is the full resolution one
     multiscale = multiscales[0]
-    dataset = multiscale.datasets[0]
+    dataset = _multiscale_level(multiscale.datasets, level)
     data = da.from_zarr(path, component=dataset.path, **kwargs)  # type: ignore[no-untyped-call]
 
     if len(multiscale.axes) != 3:
