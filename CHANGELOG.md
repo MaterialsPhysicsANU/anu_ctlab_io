@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Deprecated
 
+- Deprecate passing unknown keyword arguments to `dataset_to_netcdf`, `dataset_to_zarr` or `Dataset.to_path`, which were written as attributes. Pass attributes in the new `extra_attrs` mapping instead; in 2.0.0 an unknown option will be an error
 - Deprecate `chunk_size_mb` and `max_shard_size_mb` for Zarr writing; these parameters are now ignored with a warning
 - Deprecate `max_file_size_mb` for NetCDF writing; ignored with a warning
 

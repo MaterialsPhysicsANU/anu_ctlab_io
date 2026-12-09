@@ -172,3 +172,13 @@ def test_infer_format():
     assert infer_format(Path("x.zarr")) == Format.ZARR
     assert infer_format(Path("tomo_x"), anu_ctlab_io.DataType.TOMO) == Format.NETCDF
     assert infer_format(Path("tomo_x")) is None
+
+
+def test_unknown_writer_option_is_a_deprecated_attribute(_make_dataset, tmp_path):
+    dataset, _ = _make_dataset((2, 2, 2))
+    path = tmp_path / "tomo_output.nc"
+    with pytest.warns(DeprecationWarning, match="'shard'"):
+        dataset.to_path(path, shard=4, extra_attrs={"operator": "me"})
+    with xr.open_dataset(path, engine="h5netcdf") as written:
+        assert written.attrs["shard"] == 4
+        assert written.attrs["operator"] == "me"

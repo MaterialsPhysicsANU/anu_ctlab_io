@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import warnings
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ from dask.delayed import Delayed
 from anu_ctlab_io._dataset import Dataset
 from anu_ctlab_io._datatype import DataType
 from anu_ctlab_io._parse_history import History, serialize_history
-from anu_ctlab_io._warnings import warn_if_affine_discarded
+from anu_ctlab_io._warnings import merge_extra_attrs, warn_if_affine_discarded
 
 
 def dataset_to_netcdf(
@@ -32,7 +33,8 @@ def dataset_to_netcdf(
     elements_per_file: int | None = 256 * 1024 * 1024,
     mango_compatible_slices_per_file_rounding: bool = True,
     compute: bool = True,
-    **extra_attrs: Any,
+    extra_attrs: Mapping[str, Any] | None = None,
+    **unknown_kwargs: Any,
 ) -> Delayed | None:
     """Write a :any:`Dataset` to netcdf format.
 
@@ -54,6 +56,7 @@ def dataset_to_netcdf(
     :param compute: If ``True`` (default), compute immediately. If ``False``, return
         a :any:`dask.delayed.Delayed` for deferred execution.
     :param extra_attrs: Additional global attributes to include.
+    :param unknown_kwargs: Deprecated: also written as global attributes, with a warning.
     """
     if max_file_size_mb is not None:
         warnings.warn(
@@ -63,6 +66,7 @@ def dataset_to_netcdf(
         )
 
     warn_if_affine_discarded(dataset, "NetCDF")
+    extra_attrs = merge_extra_attrs(extra_attrs, unknown_kwargs)
 
     if isinstance(path, str):
         path = Path(path)
