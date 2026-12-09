@@ -159,15 +159,10 @@ def _dataset_from_ome_0_6_group(
     # In 0.6 the axes live on the coordinate systems rather than the multiscale.
     intrinsic = multiscale.intrinsic_coordinate_system
 
-    if len(intrinsic.axes) != 3:
-        raise ValueError(
-            f"Provided zarr has {len(intrinsic.axes)} axes, should have 3."
-        ) from None
+    _check_axes(intrinsic.axes, data.ndim)
 
     dimension_names = tuple(str(axis.name) for axis in intrinsic.axes)
-    voxel_unit = _single_voxel_unit(
-        tuple(_cast_unit(axis.unit) for axis in intrinsic.axes)
-    )
+    voxel_unit = _space_axes_unit(intrinsic.axes)
 
     ndim = len(dimension_names)
     # The dataset transform maps array indices to the intrinsic system, a multiscale-level
@@ -206,7 +201,7 @@ def _dataset_from_ome_0_6_group(
     transform = full @ np.linalg.inv(scale_only)
     affine = None if np.allclose(transform, np.eye(ndim + 1)) else transform
 
-    voxel_size = (np.float32(scale[0]), np.float32(scale[1]), np.float32(scale[2]))
+    voxel_size = (np.float32(scale[-3]), np.float32(scale[-2]), np.float32(scale[-1]))
 
     datatype, history, dataset_id = _mango_metadata(zg.attrs)
 
@@ -226,6 +221,26 @@ def _cast_unit(unit: str | Any | None) -> str | None:
     if unit is None or isinstance(unit, str):
         return unit
     raise ValueError(f"Unsupported unit type: {unit}")
+
+
+def _check_axes(axes: Sequence[Any], ndim: int) -> None:
+    """Require 3 space axes, optionally after one channel axis, one per array dimension."""
+    types = [axis.type for axis in axes]
+    if types not in (["space"] * 3, ["channel", *["space"] * 3]):
+        raise ValueError(
+            f"Provided zarr has axes of types {types}, should have 3 space axes, "
+            "optionally after one channel axis."
+        ) from None
+    if len(axes) != ndim:
+        raise ValueError(
+            f"Provided zarr has {len(axes)} axes for an array with {ndim} dimensions."
+        ) from None
+
+
+def _space_axes_unit(axes: Sequence[Any]) -> VoxelUnit:
+    return _single_voxel_unit(
+        tuple(_cast_unit(axis.unit) for axis in axes if axis.type == "space")
+    )
 
 
 def _single_voxel_unit(units: tuple[str | None, ...]) -> VoxelUnit:
@@ -255,42 +270,38 @@ def _dataset_from_ome_0_5_group(
     dataset = _multiscale_level(multiscale.datasets, level)
     data = da.from_zarr(path, component=dataset.path, **kwargs)  # type: ignore[no-untyped-call]
 
-    if len(multiscale.axes) != 3:
-        raise ValueError(
-            f"Provided zarr has {len(multiscale.axes)} axes, should have 3."
-        ) from None
+    _check_axes(multiscale.axes, data.ndim)
 
     dimension_names = tuple(
         [str(axis.name) for axis in multiscale.axes]
     )  # NOTE: str cast needed due to a mismatch in ome_zarr_models with the ome_zarr spec
 
-    voxel_unit = _single_voxel_unit(
-        tuple(_cast_unit(axis.unit) for axis in multiscale.axes)
-    )
+    voxel_unit = _space_axes_unit(multiscale.axes)
 
     # Calculate the voxel size from the transformations
     def extract_vector_scale(
         transformations: ValidTransform | None,
-    ) -> tuple[float, float, float]:
+    ) -> tuple[float, ...]:
         """Extracts the scale from a list of coordinate transformations, expects VectorScale."""
         if transformations and len(transformations) > 0:
             scale_transform = transformations[0]
             if isinstance(scale_transform, VectorScale):
                 scale = scale_transform.scale
-                if len(scale) != 3:
+                if len(scale) != len(dimension_names):
                     raise ValueError(
-                        f"Provided zarr has {len(scale)} scale factors provided, should have 3."
+                        f"Provided zarr has {len(scale)} scale factors provided, should have {len(dimension_names)}."
                     ) from None
-                return (scale[0], scale[1], scale[2])
+                return tuple(scale)
             else:
                 raise NotImplementedError(
                     "Only vector scales are currently supported for coordinate transformations."
                 ) from None
-        return (1.0, 1.0, 1.0)
+        return (1.0,) * len(dimension_names)
 
     voxel_size_dataset = extract_vector_scale(dataset.coordinateTransformations)
     voxel_size_root = extract_vector_scale(multiscale.coordinateTransformations)
-    voxel_size = tuple(np.array(voxel_size_dataset) * np.array(voxel_size_root))
+    # The space axes are last, as OME-Zarr requires.
+    voxel_size = tuple(np.array(voxel_size_dataset) * np.array(voxel_size_root))[-3:]
 
     datatype, history, dataset_id = _mango_metadata(zg.attrs)
 

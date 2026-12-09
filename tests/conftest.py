@@ -18,6 +18,7 @@ def _make_dataset():
         history=None,
         data=None,
         affine=None,
+        dimension_names=("z", "y", "x"),
     ):
         if data is None:
             data = np.arange(np.prod(shape), dtype=dtype).reshape(shape)
@@ -25,7 +26,7 @@ def _make_dataset():
         return (
             anu_ctlab_io.Dataset(
                 data=dask_data,
-                dimension_names=("z", "y", "x"),
+                dimension_names=dimension_names,
                 voxel_unit=voxel_unit,
                 voxel_size=voxel_size,
                 datatype=datatype,

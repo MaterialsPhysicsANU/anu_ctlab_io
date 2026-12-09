@@ -54,11 +54,16 @@ def dataset_from_netcdf(
     dataset["data"] = dataset.data.astype(datatype.dtype)
     dataset.attrs = _update_attrs(dataset.attrs, parse_history)
     dataset_id = dataset.attrs.get("dataset_id")
+    data = dataset.data.data
+    dimension_names = tuple(map(str, dataset.data.dims))  # Use dims from data var only
+    if datatype is DataType.RGBA8:
+        # Mango interleaves the channels of each voxel along x.
+        z, y, x_channels = data.shape
+        data = data.reshape(z, y, x_channels // 4, 4).transpose(3, 0, 1, 2)
+        dimension_names = ("c", *dimension_names)
     return Dataset(
-        data=dataset.data.data,
-        dimension_names=tuple(
-            map(str, dataset.data.dims)
-        ),  # Use dims from data var only
+        data=data,
+        dimension_names=dimension_names,
         datatype=datatype,
         voxel_unit=VoxelUnit.from_str(dataset.attrs["voxel_unit"]),
         voxel_size=dataset.attrs["voxel_size"],

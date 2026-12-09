@@ -100,7 +100,12 @@ def dataset_to_netcdf(
 
     # Prepare data array
     data_array = dataset.data.astype(datatype._dtype_uncorrected)  # type: ignore[no-untyped-call]
-    zdim, ydim, xdim = data_array.shape
+    if datatype is DataType.RGBA8:
+        # Mango interleaves the channels of each voxel along x.
+        _, zdim, ydim, xdim = data_array.shape
+        data_array = data_array.transpose(1, 2, 3, 0).reshape(zdim, ydim, 4 * xdim)
+    else:
+        zdim, ydim, xdim = data_array.shape
 
     # Build common attributes
     common_attrs = {

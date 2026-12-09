@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 
 try:
+    import h5netcdf.legacyapi as nc4
+
     import anu_ctlab_io.netcdf
 
     _HAS_NETCDF = True
@@ -327,3 +329,23 @@ def test_netcdf_write_with_parallel_dask_config(_make_dataset):
             read_split = anu_ctlab_io.Dataset.from_path(split_dir, parse_history=False)
             assert read_split.data.shape == shape
             assert np.array_equal(read_split.data.compute(), data.compute())
+
+
+def test_rgba8_netcdf_roundtrip_interleaves_channels_along_x(_make_dataset, tmp_path):
+    dataset, data = _make_dataset(
+        (4, 3, 5, 6),
+        dtype=np.uint8,
+        datatype=anu_ctlab_io.DataType.RGBA8,
+        dimension_names=("c", "z", "y", "x"),
+    )
+    path = tmp_path / "rgba8_test.nc"
+    anu_ctlab_io.netcdf.dataset_to_netcdf(dataset, path)
+
+    with nc4.Dataset(path) as ncfile:
+        assert ncfile.dimensions["rgba8_xdim"].size == 4 * 6
+        np.testing.assert_array_equal(
+            ncfile.getncattr("total_grid_size_xyz"), [6, 5, 3]
+        )
+    read = anu_ctlab_io.Dataset.from_path(path, parse_history=False)
+    assert read.dimension_names == ("c", "z", "y", "x")
+    np.testing.assert_array_equal(read.data, data)

@@ -29,6 +29,7 @@ from anu_ctlab_io.zarr._layout import (
     _resolve_zarr_layout,
 )
 from anu_ctlab_io.zarr._multiscale import (
+    CHANNEL_AXIS,
     DownsampleFactors,
     DownsampleMethod,
     _build_direct_ome_zarr_write,
@@ -111,8 +112,11 @@ def _build_ome_attrs(
 ) -> dict[str, Any]:
     """Build the ``ome`` group attribute for the requested specification version."""
     ndim = len(dimension_names)
+    has_channel = dimension_names[0] == CHANNEL_AXIS
     # TODO: 2.0.0 Drop this once voxel_size/voxel_unit are per-dimension
-    voxel_size = tuple(float(v) for v in dataset.voxel_size)[:ndim]
+    voxel_size = (1.0,) * has_channel + tuple(float(v) for v in dataset.voxel_size)[
+        : ndim - has_channel
+    ]
     # "voxel" is not a UDUNITS-2 unit; an axis without a unit reads back as VOXEL.
     unit = (
         None
@@ -161,7 +165,12 @@ def _build_ome_attrs(
         )
     multiscale = Multiscale(
         name="",
-        axes=[Axis(name=name, type="space", unit=unit) for name in dimension_names],
+        axes=[
+            Axis(name=name, type="channel")
+            if name == CHANNEL_AXIS
+            else Axis(name=name, type="space", unit=unit)
+            for name in dimension_names
+        ],
         datasets=tuple(datasets),
         coordinateTransformations=(VectorScale(type="scale", scale=list(voxel_size)),),
     )
@@ -252,6 +261,12 @@ def _write_ome_zarr_group(
     ndim = data_array.ndim
     dimension_names = dataset.dimension_names[:ndim]
     factors = downsample_factors(dimension_names)
+    if downsample_method == "mode" and CHANNEL_AXIS in dimension_names:
+        # A mode per channel can combine channels of different voxels into a colour
+        # that is not in the data.
+        raise ValueError(
+            "downsample_method='mode' is not supported for data with a channel axis."
+        )
 
     level_chunks, level_subchunks = _resolve_zarr_layout(
         shape=data_array.shape,

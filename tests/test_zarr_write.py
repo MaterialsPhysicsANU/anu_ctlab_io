@@ -1584,3 +1584,30 @@ def test_read_multiscale_level(_make_dataset, tmp_path, version):
     np.testing.assert_allclose(level_1.voxel_size, 2 * np.array(dataset.voxel_size))
     with pytest.raises(ValueError, match="out of range"):
         anu_ctlab_io.Dataset.from_path(output_path, level=99)
+
+
+@pytest.mark.parametrize("version", [OMEZarrVersion.v05, OMEZarrVersion.v06])
+def test_rgba8_ome_zarr_pyramid_keeps_channels(_make_dataset, tmp_path, version):
+    dataset, data = _make_dataset(
+        (4, 16, 16, 16),
+        chunks=(4, 4, 4, 4),
+        dtype=np.uint8,
+        datatype=anu_ctlab_io.DataType.RGBA8,
+        dimension_names=("c", "z", "y", "x"),
+    )
+    path = tmp_path / "rgba8.zarr"
+    anu_ctlab_io.zarr.dataset_to_zarr(
+        dataset, path, ome_zarr_version=version, **_ALIGNED_UNSHARDED
+    )
+
+    level_0 = anu_ctlab_io.Dataset.from_path(path)
+    level_1 = anu_ctlab_io.Dataset.from_path(path, level=1)
+
+    assert level_0.dimension_names == ("c", "z", "y", "x")
+    np.testing.assert_allclose(level_0.voxel_size, dataset.voxel_size)
+    np.testing.assert_array_equal(level_0.data, data)
+    np.testing.assert_array_equal(level_1.data, data[:, ::2, ::2, ::2])
+    with pytest.raises(ValueError, match="mode"):
+        anu_ctlab_io.zarr.dataset_to_zarr(
+            dataset, tmp_path / "mode.zarr", downsample_method="mode"
+        )

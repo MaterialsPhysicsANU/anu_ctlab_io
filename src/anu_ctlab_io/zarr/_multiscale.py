@@ -25,9 +25,13 @@ _DOWNSAMPLE_SLAB_ELEMENTS = 2**24
 _DOWNSAMPLE_READ_ELEMENTS = 2**28
 
 
+# The axis that OME-Zarr output declares as a "channel" axis. Every other axis is "space".
+CHANNEL_AXIS = "c"
+
+
 def downsample_factors(dimension_names: Sequence[str]) -> DownsampleFactors:
     """Per-axis downsampling factors: a channel axis keeps every channel."""
-    return tuple(1 if name == "c" else 2 for name in dimension_names)
+    return tuple(1 if name == CHANNEL_AXIS else 2 for name in dimension_names)
 
 
 def _chunk_grid_preserves_downsample_alignment(
