@@ -1,6 +1,7 @@
 import shutil
 import tempfile
 import warnings
+from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, cast
@@ -24,6 +25,33 @@ _OVERWRITE_ORIGINAL_DEPRECATED = (
 )
 
 
+# Mango attributes that a Dataset holds elsewhere, or that the writers compute from the data.
+_NOT_ATTRIBUTES = frozenset(
+    {
+        "basename",
+        "metadata_version_major",
+        "metadata_version_minor",
+        "dataset_id",
+        "voxel_size_xyz",
+        "voxel_unit",
+        "data_description",
+        "zdim_total",
+        "zdim_range",
+        "number_of_files",
+        "total_grid_size_xyz",
+    }
+)
+
+
+def _mango_attributes(attrs: Mapping[str, Any]) -> dict[str, Any]:
+    """Select the mango attributes that belong in :any:`Dataset.attributes`."""
+    return {
+        k: v
+        for k, v in attrs.items()
+        if k not in _NOT_ATTRIBUTES and not k.startswith("history")
+    }
+
+
 class Dataset:
     """A :any:`Dataset`, containing the data and metadata read from one of the ANU CTLab file formats.
 
@@ -41,6 +69,7 @@ class Dataset:
     _voxel_size: tuple[np.float32, np.float32, np.float32]
     _history: History
     _affine: np.ndarray | None
+    _attributes: dict[str, Any]
     _source_path: Path | None = None
 
     def __init__(
@@ -54,6 +83,7 @@ class Dataset:
         history: History | None = None,
         dataset_id: str | None = None,
         affine: np.ndarray | None = None,
+        attributes: Mapping[str, Any] | None = None,
     ) -> None:
         """
         Manually constructs a :any:`Dataset`.
@@ -66,6 +96,7 @@ class Dataset:
         :param history: The history of the :any:`Dataset`.
         :param dataset_id: The dataset identifier from the source file.
         :param affine: An optional coordinate transform, see :any:`Dataset.affine`.
+        :param attributes: Other mango metadata, see :any:`Dataset.attributes`.
         :raises ValueError: If ``affine`` is not a square homogeneous matrix matching the number of dimensions.
         """
         if history is None:
@@ -90,6 +121,7 @@ class Dataset:
         self._history = history
         self._dataset_id = dataset_id
         self._affine = affine
+        self._attributes = dict(attributes or {})
 
     @classmethod
     def from_path(
@@ -225,6 +257,17 @@ class Dataset:
         other format discards it, with a :any:`TransformNotRepresentableWarning`.
         """
         return self._affine
+
+    @property
+    def attributes(self) -> dict[str, Any]:
+        """The mango metadata that has no dedicated property, keyed by its NetCDF attribute name.
+
+        For example, ``intensity_f2i_offset_scale`` is the offset and scale that convert the
+        reconstructed float attenuation to the stored integer grey values. Writers copy these
+        attributes to the output, so they survive a conversion between formats. Writers compute
+        the metadata that describes the data layout, so it is not here.
+        """
+        return self._attributes
 
     @property
     def history(self) -> History:
@@ -394,6 +437,7 @@ class Dataset:
             history=new_history,
             dataset_id=new_dataset_id,
             affine=affine,
+            attributes=deepcopy(source._attributes),
         )
         # Its data can still read from the source's files.
         derived._source_path = source._source_path

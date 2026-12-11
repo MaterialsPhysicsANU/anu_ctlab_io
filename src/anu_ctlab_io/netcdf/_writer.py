@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import warnings
 from collections.abc import Mapping
 from datetime import datetime
@@ -17,7 +18,11 @@ from dask.delayed import Delayed
 from anu_ctlab_io._dataset import Dataset
 from anu_ctlab_io._datatype import DataType
 from anu_ctlab_io._parse_history import History, serialize_history
-from anu_ctlab_io._warnings import merge_extra_attrs, warn_if_affine_discarded
+from anu_ctlab_io._warnings import (
+    _PACKAGE_DIR,
+    merge_extra_attrs,
+    warn_if_affine_discarded,
+)
 
 
 def dataset_to_netcdf(
@@ -118,7 +123,10 @@ def dataset_to_netcdf(
         "total_grid_size_xyz": np.array([xdim, ydim, zdim], dtype=np.int32),
         "coordinate_origin_xyz": np.array([0, 0, 0], dtype=np.int32),
         "dataset_id": dataset_id,
-        **extra_attrs,
+        **{
+            k: _netcdf_attribute(k, v)
+            for k, v in {**dataset.attributes, **extra_attrs}.items()
+        },
     }
 
     # Determine split strategy using mega-elements per file (matches mango default)
@@ -155,6 +163,23 @@ def dataset_to_netcdf(
         serialized_history,
         compute,
     )
+
+
+def _netcdf_attribute(key: str, value: Any) -> Any:
+    """Convert a JSON attribute value, as Zarr stores it, to a value NetCDF can store."""
+    if isinstance(value, list) and all(
+        isinstance(v, int | float) and not isinstance(v, bool) for v in value
+    ):
+        return np.asarray(value)
+    if isinstance(value, dict | list) or value is None:
+        warnings.warn(
+            f"Writing attribute {key!r} as a JSON string, as NetCDF cannot store this value: "
+            f"{value!r}",
+            stacklevel=2,
+            skip_file_prefixes=(_PACKAGE_DIR,),
+        )
+        return json.dumps(value)
+    return value
 
 
 def _create_dimensions(

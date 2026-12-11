@@ -15,7 +15,7 @@ from ome_zarr_models.common.coordinate_transformations import (
     VectorScale,
 )
 
-from anu_ctlab_io._dataset import Dataset
+from anu_ctlab_io._dataset import Dataset, _mango_attributes
 from anu_ctlab_io._datatype import DataType
 from anu_ctlab_io._parse_history import History
 from anu_ctlab_io._voxel_properties import VoxelUnit
@@ -61,6 +61,7 @@ def _dataset_from_zarr_array(path: Path, **kwargs: Any) -> Dataset:
         datatype = None
         history: History = {}
         dataset_id = None
+        attributes = {}
     else:
         attrs: dict[str, Any] = dict(za.attrs)["mango"]  # type: ignore[assignment]
         voxel_unit = VoxelUnit.from_str(attrs["voxel_unit"])
@@ -69,6 +70,7 @@ def _dataset_from_zarr_array(path: Path, **kwargs: Any) -> Dataset:
         history = attrs["history"]
         dataset_id_raw = attrs.get("dataset_id")
         dataset_id = str(dataset_id_raw) if dataset_id_raw is not None else None
+        attributes = _mango_attributes(attrs)
 
     return Dataset(
         data=data,
@@ -78,6 +80,7 @@ def _dataset_from_zarr_array(path: Path, **kwargs: Any) -> Dataset:
         voxel_size=voxel_size,
         history=history,
         dataset_id=dataset_id,
+        attributes=attributes,
     )
 
 
@@ -104,15 +107,15 @@ def _multiscale_level(datasets: Sequence[Any], level: int) -> Any:
 
 def _mango_metadata(
     attrs: Mapping[str, Any],
-) -> tuple[DataType | None, History, str | None]:
-    """Read the datatype, history and dataset id out of a group's ``mango`` attribute.
+) -> tuple[DataType | None, History, str | None, dict[str, Any]]:
+    """Read the metadata out of a group's ``mango`` attribute.
 
     :param attrs: The group's attributes.
-    :return: ``(datatype, history, dataset_id)``, with neutral values when there is no ``mango``
-        attribute - a plain OME-Zarr dataset written by some other tool.
+    :return: ``(datatype, history, dataset_id, attributes)``, with neutral values when there is
+        no ``mango`` attribute - a plain OME-Zarr dataset written by some other tool.
     """
     if "mango" not in attrs:
-        return None, {}, None
+        return None, {}, None, {}
 
     mango_attrs = attrs["mango"]
     if not isinstance(mango_attrs, Mapping):
@@ -129,6 +132,7 @@ def _mango_metadata(
         DataType.from_basename(basename),
         mango_attrs["history"],
         str(dataset_id_raw) if dataset_id_raw is not None else None,
+        _mango_attributes(mango_attrs),
     )
 
 
@@ -203,7 +207,7 @@ def _dataset_from_ome_0_6_group(
 
     voxel_size = (np.float32(scale[-3]), np.float32(scale[-2]), np.float32(scale[-1]))
 
-    datatype, history, dataset_id = _mango_metadata(zg.attrs)
+    datatype, history, dataset_id, attributes = _mango_metadata(zg.attrs)
 
     return Dataset(
         data=data,
@@ -214,6 +218,7 @@ def _dataset_from_ome_0_6_group(
         history=history,
         dataset_id=dataset_id,
         affine=affine,
+        attributes=attributes,
     )
 
 
@@ -303,7 +308,7 @@ def _dataset_from_ome_0_5_group(
     # The space axes are last, as OME-Zarr requires.
     voxel_size = tuple(np.array(voxel_size_dataset) * np.array(voxel_size_root))[-3:]
 
-    datatype, history, dataset_id = _mango_metadata(zg.attrs)
+    datatype, history, dataset_id, attributes = _mango_metadata(zg.attrs)
 
     return Dataset(
         data=data,
@@ -313,4 +318,5 @@ def _dataset_from_ome_0_5_group(
         voxel_size=voxel_size,
         history=history,
         dataset_id=dataset_id,
+        attributes=attributes,
     )

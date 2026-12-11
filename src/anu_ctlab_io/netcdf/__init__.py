@@ -11,7 +11,7 @@ from typing import Any
 
 import xarray as xr
 
-from anu_ctlab_io._dataset import Dataset
+from anu_ctlab_io._dataset import Dataset, _mango_attributes
 from anu_ctlab_io._datatype import DataType
 from anu_ctlab_io._parse_history import parse_history
 from anu_ctlab_io._voxel_properties import VoxelUnit
@@ -52,6 +52,7 @@ def dataset_from_netcdf(
     )
     dataset = dataset.rename(_transform_data_vars(dataset, datatype))
     dataset["data"] = dataset.data.astype(datatype.dtype)
+    attributes = _mango_attributes(dataset.attrs)
     dataset.attrs = _update_attrs(dataset.attrs, parse_history)
     dataset_id = dataset.attrs.get("dataset_id")
     data = dataset.data.data
@@ -69,6 +70,7 @@ def dataset_from_netcdf(
         voxel_size=dataset.attrs["voxel_size"],
         history=dataset.history,
         dataset_id=dataset_id,
+        attributes=attributes,
     )
 
 
