@@ -1,6 +1,7 @@
 import gc
 import inspect
 import tempfile
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -195,9 +196,11 @@ def test_to_path_can_overwrite_the_source(_make_dataset, tmp_path, name, compute
     source = anu_ctlab_io.Dataset.from_path(path)
     expected = source.data.compute() + 1
 
-    written = anu_ctlab_io.Dataset.from_modified(source, data=source.data + 1).to_path(
-        path, compute=compute
-    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        written = anu_ctlab_io.Dataset.from_modified(
+            source, data=source.data + 1
+        ).to_path(path, compute=compute, overwrite_original=True)
     if not compute:
         written.compute()
     # xarray>=2026.12 shares one open handle per filename, so a live source serves the replaced file.
@@ -206,3 +209,12 @@ def test_to_path_can_overwrite_the_source(_make_dataset, tmp_path, name, compute
 
     assert np.array_equal(anu_ctlab_io.Dataset.from_path(path).data.compute(), expected)
     assert [p.name for p in tmp_path.iterdir()] == [name]
+
+
+def test_overwriting_the_source_without_overwrite_original_is_deprecated(
+    _make_dataset, tmp_path
+):
+    path = tmp_path / "tomo_x.nc"
+    _make_dataset((2, 2, 2))[0].to_path(path)
+    with pytest.warns(DeprecationWarning, match="overwrite_original=True"):
+        anu_ctlab_io.Dataset.from_path(path).to_path(path)

@@ -18,6 +18,10 @@ _HISTORY_MUTATION_DEPRECATED = (
     "Changing a Dataset's history in place is deprecated; use Dataset.from_modified with "
     "history_entry and history_key instead."
 )
+_OVERWRITE_ORIGINAL_DEPRECATED = (
+    "Writing a Dataset to the path it was read from without overwrite_original=True is "
+    "deprecated, and will raise an error in 2.0.0."
+)
 
 
 class Dataset:
@@ -115,6 +119,7 @@ class Dataset:
         filetype: str = "auto",
         dataset_id: str | None = "auto",
         compute: bool = True,
+        overwrite_original: bool = False,
         **kwargs: Any,
     ) -> Delayed | None:
         """Writes the :any:`Dataset` to the given ``path``.
@@ -132,6 +137,11 @@ class Dataset:
             - None: Generate new (legacy behavior)
         :param compute: If ``True`` (default), compute immediately. If ``False``, return
             a :any:`dask.delayed.Delayed` for deferred execution.
+        :param overwrite_original: Allow ``path`` to be the path this :any:`Dataset` was read from.
+            Without it, such a write is deprecated, and will be an error in 2.0.0.
+            Other :any:`Dataset`\\ s in this process that were read from ``path`` keep the old data.
+            With xarray 2026.12 or later, a new read of a NetCDF ``path`` while one of them is alive
+            also returns the old data, as xarray shares one open file handle per filename.
         :param kwargs: Additional keyword arguments passed to the format-specific writer.
         """
         path = Path(path)
@@ -143,6 +153,10 @@ class Dataset:
         # (e.g. a split write to x.nc lands in a source x_nc); compare the writer's outputs if that bites.
         if path.resolve() != self._source_path:
             return write(self, path, filetype, **kwargs)
+        if not overwrite_original:
+            warnings.warn(
+                _OVERWRITE_ORIGINAL_DEPRECATED, DeprecationWarning, stacklevel=2
+            )
 
         # The writers clear their output before the lazy data reads it, so write beside the source first.
         staging = Path(tempfile.mkdtemp(prefix=f".{path.name}.", dir=path.parent))
