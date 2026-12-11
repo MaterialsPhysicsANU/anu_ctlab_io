@@ -65,7 +65,9 @@ class Dataset:
             history = {}
 
         if affine is not None:
-            affine = np.asarray(affine, dtype=np.float64)
+            affine = np.array(affine, dtype=np.float64)
+            # Datasets derived with from_modified share this array.
+            affine.setflags(write=False)
             expected = (len(dimension_names) + 1, len(dimension_names) + 1)
             if affine.shape != expected:
                 raise ValueError(

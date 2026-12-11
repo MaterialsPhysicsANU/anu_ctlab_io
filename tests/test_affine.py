@@ -48,6 +48,14 @@ def test_from_modified_preserves_the_affine(_make_dataset, rigid_affine):
     assert np.allclose(modified.affine, rigid_affine)
 
 
+def test_the_affine_is_a_read_only_copy(_make_dataset, rigid_affine):
+    dataset, _ = _make_dataset(SHAPE, affine=rigid_affine)
+    rigid_affine[0, 3] = 99.0
+    assert dataset.affine[0, 3] != 99.0
+    with pytest.raises(ValueError, match="read-only"):
+        dataset.affine[0, 3] = 99.0
+
+
 def test_from_modified_drops_an_affine_that_no_longer_fits(_make_dataset, rigid_affine):
     dataset, _ = _make_dataset(SHAPE, affine=rigid_affine)
     modified = anu_ctlab_io.Dataset.from_modified(
