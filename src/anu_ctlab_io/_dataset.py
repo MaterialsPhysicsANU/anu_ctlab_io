@@ -1,82 +1,24 @@
-from abc import ABC, abstractmethod
+import warnings
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, NoReturn, Self, cast
+from typing import Any, cast
 
 import dask.array as da
 import numpy as np
 from dask.delayed import Delayed
 
 from anu_ctlab_io._datatype import DataType, StorageDType
+from anu_ctlab_io._format import read, write
 from anu_ctlab_io._parse_history import History, HistoryValue
 from anu_ctlab_io._voxel_properties import VoxelUnit
 
-# dataset_to_netcdf would write these dataset_to_zarr options as attributes.
-_ZARR_ONLY_KWARGS = frozenset(
-    {
-        "ome_zarr_version",
-        "max_shard_size_mb",
-        "chunk_size_mb",
-        "chunks",
-        "shards",
-        "create_array_kwargs",
-        "dimension_separator_threshold",
-        "input_aligned_chunks",
-        "multiscale",
-        "downsample_method",
-        "slice_thumbnails",
-    }
+_HISTORY_MUTATION_DEPRECATED = (
+    "Changing a Dataset's history in place is deprecated; use Dataset.from_modified with "
+    "history_entry and history_key instead."
 )
 
 
-class AbstractDataset(ABC):
-    @classmethod
-    @abstractmethod
-    def from_path(
-        cls, path: Path, *, parse_history: bool = True, **kwargs: Any
-    ) -> Self:
-        pass
-
-    @abstractmethod
-    def to_path(
-        self, path: Path, *, filetype: str = "auto", compute: bool = True, **kwargs: Any
-    ) -> Delayed | None:
-        pass
-
-    @property
-    @abstractmethod
-    def voxel_size(self) -> tuple[np.float32, np.float32, np.float32]: ...
-
-    @property
-    @abstractmethod
-    def voxel_unit(self) -> VoxelUnit: ...
-
-    @property
-    @abstractmethod
-    def dimension_names(self) -> tuple[str, ...]: ...
-
-    @property
-    @abstractmethod
-    def history(self) -> History: ...
-
-    @property
-    @abstractmethod
-    def mask_value(self) -> StorageDType | None: ...
-
-    @property
-    @abstractmethod
-    def data(self) -> da.Array: ...
-
-    @property
-    @abstractmethod
-    def mask(self) -> da.Array: ...
-
-    @property
-    @abstractmethod
-    def masked_data(self) -> da.Array: ...
-
-
-class Dataset(AbstractDataset):
+class Dataset:
     """A :any:`Dataset`, containing the data and metadata read from one of the ANU CTLab file formats.
 
     :any:`Dataset`\\ s are the primary interface to the :py:mod:`anu_ctlab_io` package, and should generally be
@@ -93,13 +35,6 @@ class Dataset(AbstractDataset):
     _voxel_size: tuple[np.float32, np.float32, np.float32]
     _history: History
     _affine: np.ndarray | None
-
-    @staticmethod
-    def _raise_missing_extra(module: str, extra: str, cause: ImportError) -> NoReturn:
-        raise ImportError(
-            f"{module} is missing. Please install with the '{extra}' extra: "
-            f"pip install anu-ctlab-io[{extra}]"
-        ) from cause
 
     def __init__(
         self,
@@ -120,7 +55,7 @@ class Dataset(AbstractDataset):
         :param dimension_names: The names of the dimensions of the :any:`Dataset`.
         :param voxel_unit: The unit the `voxel_size` is in terms of.
         :param voxel_size: The size of each voxel in the :any:`Dataset`.
-        :param datatype: The mango datatype of the data. This is an implementation detail only required for parsing NetCDF files.
+        :param datatype: The Mango datatype of the data, see :any:`Dataset.datatype`.
         :param history: The history of the :any:`Dataset`.
         :param dataset_id: The dataset identifier from the source file.
         :param affine: An optional coordinate transform, see :any:`Dataset.affine`.
@@ -130,7 +65,9 @@ class Dataset(AbstractDataset):
             history = {}
 
         if affine is not None:
-            affine = np.asarray(affine, dtype=np.float64)
+            affine = np.array(affine, dtype=np.float64)
+            # Datasets derived with from_modified share this array.
+            affine.setflags(write=False)
             expected = (len(dimension_names) + 1, len(dimension_names) + 1)
             if affine.shape != expected:
                 raise ValueError(
@@ -164,41 +101,7 @@ class Dataset(AbstractDataset):
         :param path: The ``path`` to read data from.
         :rtype: :any:`Dataset`
         """
-        if isinstance(path, str):
-            path = Path(path)
-
-        def _from_netcdf() -> Dataset:
-            try:
-                from anu_ctlab_io.netcdf import dataset_from_netcdf
-            except ImportError as e:
-                cls._raise_missing_extra("anu_ctlab_io.netcdf", "netcdf", e)
-            return dataset_from_netcdf(path, parse_history=parse_history, **kwargs)
-
-        def _from_zarr() -> Dataset:
-            try:
-                from anu_ctlab_io.zarr import dataset_from_zarr
-            except ImportError as e:
-                cls._raise_missing_extra("anu_ctlab_io.zarr", "zarr", e)
-            return dataset_from_zarr(path, parse_history=parse_history, **kwargs)
-
-        match filetype:
-            case "NetCDF":
-                return _from_netcdf()
-            case "zarr":
-                return _from_zarr()
-            case "auto":
-                if path.name[-2:] == "nc":
-                    return _from_netcdf()
-
-                if path.name[-4:] == "zarr":
-                    return _from_zarr()
-
-        raise (
-            ValueError(
-                "Unable to construct Dataset from given `path`, perhaps specify `filetype`?",
-                path,
-            )
-        )
+        return read(Path(path), filetype, parse_history=parse_history, **kwargs)
 
     def to_path(
         self,
@@ -226,68 +129,13 @@ class Dataset(AbstractDataset):
             a :any:`dask.delayed.Delayed` for deferred execution.
         :param kwargs: Additional keyword arguments passed to the format-specific writer.
         """
-        if isinstance(path, str):
-            path = Path(path)
-
-        # Handle dataset_id parameter
-        if dataset_id == "auto":
-            resolved_dataset_id = self._dataset_id
-        else:
-            resolved_dataset_id = dataset_id
-
-        # Add resolved dataset_id to kwargs if not already present
-        if "dataset_id" not in kwargs:
-            kwargs["dataset_id"] = resolved_dataset_id
-
-        def _to_netcdf() -> Delayed | None:
-            try:
-                from anu_ctlab_io.netcdf import dataset_to_netcdf
-            except ImportError as e:
-                self._raise_missing_extra("anu_ctlab_io.netcdf", "netcdf", e)
-            netcdf_kwargs = {
-                k: v for k, v in kwargs.items() if k not in _ZARR_ONLY_KWARGS
-            }
-            return dataset_to_netcdf(self, path, compute=compute, **netcdf_kwargs)
-
-        def _to_zarr() -> Delayed | None:
-            try:
-                from anu_ctlab_io.zarr import dataset_to_zarr
-            except ImportError as e:
-                self._raise_missing_extra("anu_ctlab_io.zarr", "zarr", e)
-            return dataset_to_zarr(self, path, compute=compute, **kwargs)
-
-        def _to_raw() -> Delayed | None:
-            from anu_ctlab_io.raw import dataset_to_raw
-
-            return dataset_to_raw(self, path, compute=compute, **kwargs)
-
-        match filetype:
-            case "NetCDF":
-                return _to_netcdf()
-            case "zarr":
-                return _to_zarr()
-            case "raw":
-                return _to_raw()
-            case "auto":
-                # Check for explicit extensions
-                if path.name.endswith(".nc") or path.name.endswith("_nc"):
-                    return _to_netcdf()
-
-                if path.name.endswith(".zarr"):
-                    return _to_zarr()
-
-                if path.name.endswith(".raw"):
-                    return _to_raw()
-
-                # Check if datatype is in filename (Mango convention)
-                if self._datatype is not None:
-                    datatype_str = str(self._datatype)
-                    if datatype_str in path.name:
-                        return _to_netcdf()
-
-        raise ValueError(
-            "Unable to determine output format from given `path`, perhaps specify `filetype`?",
-            path,
+        return write(
+            self,
+            Path(path),
+            filetype,
+            dataset_id=self._dataset_id if dataset_id == "auto" else dataset_id,
+            compute=compute,
+            **kwargs,
         )
 
     @property
@@ -352,6 +200,11 @@ class Dataset(AbstractDataset):
         return self._history
 
     @property
+    def datatype(self) -> DataType | None:
+        """The Mango datatype of the data (e.g. ``tomo``), or ``None`` if the source did not record one."""
+        return self._datatype
+
+    @property
     def mask_value(self) -> StorageDType | None:
         """The mask value being used by the data."""
         return None if self._datatype is None else self._datatype.mask_value
@@ -395,44 +248,23 @@ class Dataset(AbstractDataset):
         )
 
     def add_to_history(self, key: str, value: HistoryValue) -> None:
-        """Add an entry to the dataset's history metadata.
+        """Add an entry to the dataset's history metadata, in place.
 
-        This method mutates the dataset in-place by adding a new history entry.
-        The history will be automatically serialized when writing to NetCDF or Zarr formats.
-
-        :param key: The history key/identifier. Convention is to use timestamps
-            (e.g., "20260128_150530_crop") but any string is valid.
-        :param value: The history entry value. Can be a dict with operation details
-            (recommended) or a string. Dicts will be serialized to structured format.
-
-        Example::
-
-            ds = Dataset.from_path("data.nc")
-            ds.add_to_history("20260128_crop", {
-                "operation": "crop",
-                "z_range": [10, 50],
-                "reason": "Focus on region of interest"
-            })
-            ds.to_path("cropped.nc")  # History is preserved
+        .. deprecated:: 1.3.0
+            Use :any:`Dataset.from_modified` with ``history_entry`` and ``history_key``, which
+            leaves this dataset unchanged.
         """
+        warnings.warn(_HISTORY_MUTATION_DEPRECATED, DeprecationWarning, stacklevel=2)
         self._history[key] = value
 
     def update_history(self, entries: dict[str, HistoryValue]) -> None:
-        """Update the dataset's history with multiple entries at once.
+        """Add several entries to the dataset's history metadata, in place.
 
-        This method mutates the dataset in-place by adding multiple history entries.
-        Equivalent to calling :any:`add_to_history` multiple times.
-
-        :param entries: Dictionary of history entries to add. Keys are history identifiers,
-            values are the entry data (dicts or strings).
-
-        Example::
-
-            ds.update_history({
-                "20260128_150530_crop": {"operation": "crop", "z_range": [10, 50]},
-                "20260128_150545_filter": {"operation": "gaussian_filter", "sigma": 2.0}
-            })
+        .. deprecated:: 1.3.0
+            Use :any:`Dataset.from_modified` with ``history_entry`` and ``history_key``, which
+            leaves this dataset unchanged.
         """
+        warnings.warn(_HISTORY_MUTATION_DEPRECATED, DeprecationWarning, stacklevel=2)
         self._history.update(entries)
 
     @classmethod
@@ -531,6 +363,3 @@ class Dataset(AbstractDataset):
             dataset_id=new_dataset_id,
             affine=affine,
         )
-
-
-AbstractDataset.register(Dataset)

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from anu_ctlab_io._dataset import _ZARR_ONLY_KWARGS
+from anu_ctlab_io._format import _ZARR_ONLY_KWARGS, Format, infer_format
 
 try:
     import anu_ctlab_io.netcdf
@@ -165,3 +165,20 @@ def test_zarr_only_kwargs_match_zarr_writer():
     zarr_params = inspect.signature(zarr_writer.dataset_to_zarr).parameters
     netcdf_params = inspect.signature(anu_ctlab_io.netcdf.dataset_to_netcdf).parameters
     assert _ZARR_ONLY_KWARGS == zarr_params.keys() - netcdf_params.keys()
+
+
+def test_infer_format():
+    assert infer_format(Path("out/tomo_x_nc")) == Format.NETCDF
+    assert infer_format(Path("x.zarr")) == Format.ZARR
+    assert infer_format(Path("tomo_x"), anu_ctlab_io.DataType.TOMO) == Format.NETCDF
+    assert infer_format(Path("tomo_x")) is None
+
+
+def test_unknown_writer_option_is_a_deprecated_attribute(_make_dataset, tmp_path):
+    dataset, _ = _make_dataset((2, 2, 2))
+    path = tmp_path / "tomo_output.nc"
+    with pytest.warns(DeprecationWarning, match="'shard'"):
+        dataset.to_path(path, shard=4, extra_attrs={"operator": "me"})
+    with xr.open_dataset(path, engine="h5netcdf") as written:
+        assert written.attrs["shard"] == 4
+        assert written.attrs["operator"] == "me"

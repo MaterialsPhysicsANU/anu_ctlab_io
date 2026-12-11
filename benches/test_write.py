@@ -27,8 +27,8 @@ def dataset():
 
 
 def _assert_round_trip(dataset, read_back):
-    expected = dataset.data.astype(dataset._datatype.dtype).compute()
-    actual = read_back.data.astype(read_back._datatype.dtype).compute()
+    expected = dataset.data.astype(dataset.datatype.dtype).compute()
+    actual = read_back.data.astype(read_back.datatype.dtype).compute()
     assert not np.all(actual == 0), "read-back data is all zeros"
     assert np.array_equal(actual, expected)
 

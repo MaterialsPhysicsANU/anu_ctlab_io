@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Reading selects the `multiscales` transform by its declared endpoints, as the 0.6 specification makes these alternative mappings out of the intrinsic system rather than a pipeline; a file offering more than one is rejected
   - Reading takes the voxel size from whichever level carries it, and rejects a dataset transform that is not a scale (optionally with a translation) rather than reading a rotated matrix's diagonal as a voxel size
   - The `zarr` extra now requires `ome-zarr-models>=1.8.0`, the first release carrying 0.6 models
+- Add `Dataset.datatype`, the Mango datatype of the data
 - Add `Dataset.affine`, an optional coordinate transform applied after the voxel scaling, so a registration transform written by `mango` survives a round trip
   - Only OME-Zarr 0.6 can store it; writing a `Dataset` that has one to any other format discards it with a `TransformNotRepresentableWarning`
   - A translation in a dataset's `coordinateTransformations` was previously dropped silently; it is now folded into the affine
@@ -28,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `Dataset.from_path` detects the format by the same rules as `Dataset.to_path`: NetCDF for names ending in `.nc` or `_nc`, Zarr for names ending in `.zarr`. Names such as `data_zarr` now need an explicit `filetype`
 - OME-Zarr axes in `VoxelUnit.VOXEL` no longer have a `"voxel"` unit, which is not a UDUNITS-2 name; they read back as `VOXEL`
 - Change automatic Zarr layouts to use power-of-two square or cubic shapes targeting $32^3$ / $256^2$ subchunks and $512^3$ / $8192$ chunks, trimmed to the dataset shape with subchunks aligned to chunk multiples
 
@@ -35,9 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fix netCDF writing with boolean dataset attributes
 - Fix `Dataset.to_path` writing Zarr-only options (e.g. `shards`, `chunks`) as netCDF attributes
+- Make `Dataset.affine` a read-only copy, so that changing it cannot also change the array the caller passed in, or the source of a `Dataset.from_modified`
 
 ### Deprecated
 
+- Deprecate `Dataset.add_to_history` and `Dataset.update_history`, which change a `Dataset` in place; use `Dataset.from_modified` with `history_entry` instead
+- Deprecate passing unknown keyword arguments to `dataset_to_netcdf`, `dataset_to_zarr` or `Dataset.to_path`, which were written as attributes. Pass attributes in the new `extra_attrs` mapping instead; in 2.0.0 an unknown option will be an error
 - Deprecate `chunk_size_mb` and `max_shard_size_mb` for Zarr writing; these parameters are now ignored with a warning
 - Deprecate `max_file_size_mb` for NetCDF writing; ignored with a warning
 

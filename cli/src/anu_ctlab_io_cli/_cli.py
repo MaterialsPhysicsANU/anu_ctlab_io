@@ -12,6 +12,7 @@ import zarr
 from dask.delayed import Delayed
 
 from anu_ctlab_io._datatype import DataType
+from anu_ctlab_io._format import Format, infer_format
 from anu_ctlab_io._voxel_properties import VoxelUnit
 
 logger = logging.getLogger(__name__)
@@ -19,20 +20,6 @@ logger = logging.getLogger(__name__)
 zarr.config.set({"codec_pipeline.path": "zarrs.ZarrsCodecPipeline"})
 
 VALID_DATATYPES = ", ".join(str(dt) for dt in DataType)
-
-
-# TODO: Make part of the library
-class InputStorageFormat(str, Enum):
-    auto = "auto"
-    netcdf = "NetCDF"
-    zarr = "zarr"
-
-
-class OutputStorageFormat(str, Enum):
-    auto = "auto"
-    netcdf = "NetCDF"
-    zarr = "zarr"
-    raw = "raw"
 
 
 class Scheduler(str, Enum):
@@ -82,18 +69,18 @@ def cli(
     input: Annotated[Path, typer.Argument(help="Input file path.")],
     output: Annotated[Path, typer.Argument(help="Output file path.")],
     input_format: Annotated[
-        InputStorageFormat,
+        Format | None,
         typer.Option(
             "--input-format", help="Input format (default: auto-detect from extension)."
         ),
-    ] = InputStorageFormat.auto,
+    ] = None,
     output_format: Annotated[
-        OutputStorageFormat,
+        Format | None,
         typer.Option(
             "--output-format",
             help="Output format (default: auto-detect from extension).",
         ),
-    ] = OutputStorageFormat.auto,
+    ] = None,
     datatype: Annotated[
         str | None,
         typer.Option(
@@ -287,24 +274,11 @@ def _print_dataset_info(dataset) -> None:
     logger.info("  voxel size: (%s, %s, %s) %s", vz, vy, vx, dataset.voxel_unit)
 
 
-def _input_is_netcdf(path: Path, input_format: InputStorageFormat) -> bool:
-    return input_format == InputStorageFormat.netcdf or (
-        input_format == InputStorageFormat.auto
-        and (path.name.endswith(".nc") or path.name.endswith("_nc"))
-    )
-
-
-def _output_is_zarr(path: Path, output_format: OutputStorageFormat) -> bool:
-    return output_format == OutputStorageFormat.zarr or (
-        output_format == OutputStorageFormat.auto and path.name.endswith(".zarr")
-    )
-
-
 def _convert(
     input: Path,
     output: Path,
-    input_format: InputStorageFormat,
-    output_format: OutputStorageFormat,
+    input_format: Format | None,
+    output_format: Format | None,
     datatype: str | None = None,
     voxel_size: tuple[float, float, float] | None = None,
     voxel_unit: VoxelUnit | None = None,
@@ -312,28 +286,28 @@ def _convert(
 ) -> Delayed | None:
     from anu_ctlab_io import Dataset
 
-    converting_netcdf_to_zarr = _input_is_netcdf(
-        input, input_format
-    ) and _output_is_zarr(output, output_format)
+    # A datatype in the output name can only select NetCDF, so it cannot change this check.
+    output_is_zarr = (output_format or infer_format(output)) == Format.ZARR
+    converting_netcdf_to_zarr = (
+        input_format or infer_format(input)
+    ) == Format.NETCDF and output_is_zarr
     read_kwargs: dict[str, Any] = {}
     if converting_netcdf_to_zarr:
         read_kwargs["ignore_block_chunks"] = True
 
-    dataset = Dataset.from_path(input, filetype=input_format.value, **read_kwargs)
+    dataset = Dataset.from_path(input, filetype=input_format or "auto", **read_kwargs)
 
-    # Apply voxel overrides if provided
-    if voxel_size is not None:
-        dataset._voxel_size = voxel_size
-    if voxel_unit is not None:
-        dataset._voxel_unit = voxel_unit
+    dataset = Dataset.from_modified(
+        dataset, voxel_size=voxel_size, voxel_unit=voxel_unit
+    )
 
     logger.info("Input: %s", input)
     _print_dataset_info(dataset)
     logger.info("Output: %s", output)
-    kwargs: dict[str, Any] = {"filetype": output_format.value, "compute": False}
+    kwargs: dict[str, Any] = {"filetype": output_format or "auto", "compute": False}
     if converting_netcdf_to_zarr:
         kwargs["input_aligned_chunks"] = True
-    if _output_is_zarr(output, output_format) and no_multiscale:
+    if output_is_zarr and no_multiscale:
         kwargs["multiscale"] = False
     if datatype is not None:
         kwargs["datatype"] = datatype

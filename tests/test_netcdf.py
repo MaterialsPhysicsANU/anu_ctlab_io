@@ -19,7 +19,7 @@ def test_read_netcdf_single():
     dataset = anu_ctlab_io.Dataset.from_path("tests/data/tomoLoRes_SS.nc")
 
     # check the type is right
-    assert str(dataset._datatype) == "tomo"
+    assert str(dataset.datatype) == "tomo"
 
     array = dataset.data
     assert array.dtype == np.uint16

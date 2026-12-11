@@ -22,7 +22,8 @@ def test_add_to_history_dict(test_dataset):
     ds = test_dataset
 
     # Add history entry
-    ds.add_to_history("20260128_crop", {"operation": "crop", "z_range": [10, 50]})
+    with pytest.warns(DeprecationWarning):
+        ds.add_to_history("20260128_crop", {"operation": "crop", "z_range": [10, 50]})
 
     # Verify entry was added
     assert "20260128_crop" in ds.history
@@ -38,7 +39,8 @@ def test_add_to_history_string(test_dataset):
     ds = test_dataset
 
     # Add string history entry
-    ds.add_to_history("20260128_note", "Cropped to region of interest")
+    with pytest.warns(DeprecationWarning):
+        ds.add_to_history("20260128_note", "Cropped to region of interest")
 
     # Verify entry was added
     assert "20260128_note" in ds.history
@@ -53,7 +55,8 @@ def test_add_to_history_empty_dataset(_make_dataset):
     ds, _ = _make_dataset(shape, data=np.zeros(shape, dtype=np.uint16), datatype=None)
 
     # Add history to empty history
-    ds.add_to_history("first_entry", {"operation": "test"})
+    with pytest.warns(DeprecationWarning):
+        ds.add_to_history("first_entry", {"operation": "test"})
 
     assert isinstance(ds.history, dict)
     assert "first_entry" in ds.history
@@ -64,13 +67,14 @@ def test_update_history(test_dataset):
     ds = test_dataset
 
     # Add multiple entries at once
-    ds.update_history(
-        {
-            "20260128_crop": {"operation": "crop", "z_range": [10, 50]},
-            "20260128_filter": {"operation": "gaussian", "sigma": 2.0},
-            "20260128_note": "Processing pipeline v1.0",
-        }
-    )
+    with pytest.warns(DeprecationWarning):
+        ds.update_history(
+            {
+                "20260128_crop": {"operation": "crop", "z_range": [10, 50]},
+                "20260128_filter": {"operation": "gaussian", "sigma": 2.0},
+                "20260128_note": "Processing pipeline v1.0",
+            }
+        )
 
     # Verify all entries were added
     assert "20260128_crop" in ds.history
@@ -89,7 +93,8 @@ def test_update_history_overwrites(test_dataset):
     ds = test_dataset
 
     # Overwrite the initial entry
-    ds.update_history({"initial": {"updated": "yes"}})
+    with pytest.warns(DeprecationWarning):
+        ds.update_history({"initial": {"updated": "yes"}})
 
     assert ds.history["initial"]["updated"] == "yes"
     assert "created" not in ds.history["initial"]
@@ -258,7 +263,8 @@ def test_history_preserved_in_copy(test_dataset):
     )
 
     # Modify source history after creating modified version
-    ds.add_to_history("post_modification", {"test": "value"})
+    with pytest.warns(DeprecationWarning):
+        ds.add_to_history("post_modification", {"test": "value"})
 
     # Modified dataset should not see the new entry
     assert "post_modification" in ds.history

@@ -560,7 +560,7 @@ def test_read_mango_written_0_6():
     assert dataset.voxel_unit == anu_ctlab_io.VoxelUnit.MM
     # z, y, x - the same order as dimension_names, taken from the OME scale.
     assert np.allclose(dataset.voxel_size, (0.125, 0.25, 0.5))
-    assert dataset._datatype == anu_ctlab_io.DataType.TOMO
+    assert dataset.datatype == anu_ctlab_io.DataType.TOMO
 
     cos, sin = np.cos(0.4), np.sin(0.4)
     expected = np.eye(4)

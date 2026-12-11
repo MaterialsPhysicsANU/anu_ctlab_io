@@ -2,6 +2,7 @@
 
 import logging
 import warnings
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -12,7 +13,7 @@ from dask.delayed import Delayed, delayed
 from anu_ctlab_io._dataset import Dataset
 from anu_ctlab_io._datatype import DataType
 from anu_ctlab_io._parse_history import History
-from anu_ctlab_io._warnings import warn_if_affine_discarded
+from anu_ctlab_io._warnings import merge_extra_attrs, warn_if_affine_discarded
 from anu_ctlab_io.zarr._array_writer import _write_zarr_array
 from anu_ctlab_io.zarr._layout import (
     ChunkSpec,
@@ -45,7 +46,8 @@ def dataset_to_zarr(
     downsample_method: DownsampleMethod = "strided",
     slice_thumbnails: bool | Literal["full"] = True,
     compute: bool = True,
-    **extra_attrs: Any,
+    extra_attrs: Mapping[str, Any] | None = None,
+    **unknown_kwargs: Any,
 ) -> Delayed | None:
     """Write a :any:`Dataset` to Zarr format.
 
@@ -105,10 +107,12 @@ def dataset_to_zarr(
     :param compute: If ``True`` (default), compute immediately. If ``False``, return
         a :any:`dask.delayed.Delayed` for deferred execution.
     :param extra_attrs: Additional attributes to include in mango metadata.
+    :param unknown_kwargs: Deprecated: also written as mango attributes, with a warning.
     """
     if not str(path).endswith(".zarr"):
         path = f"{path}.zarr"
     path = Path(path)
+    extra_attrs = merge_extra_attrs(extra_attrs, unknown_kwargs)
 
     logger.debug(
         "Writing dataset to Zarr: path=%s, datatype=%s, dataset_id=%s, "
@@ -131,10 +135,7 @@ def dataset_to_zarr(
     )
 
     if datatype is None:
-        if dataset._datatype is not None:
-            datatype = dataset._datatype
-        else:
-            datatype = None
+        datatype = dataset.datatype
     elif isinstance(datatype, str):
         datatype = DataType.from_basename(datatype)
 
@@ -271,7 +272,7 @@ def _build_mango_attrs(
     datatype: DataType,
     dataset_id: str | None,
     history: History | None,
-    extra_attrs: dict[str, Any],
+    extra_attrs: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Build mango metadata attributes."""
     mango_attrs: dict[str, Any] = {
