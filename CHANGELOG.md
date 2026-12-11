@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Reading takes the voxel size from whichever level carries it, and rejects a dataset transform that is not a scale (optionally with a translation) rather than reading a rotated matrix's diagonal as a voxel size
   - The `zarr` extra now requires `ome-zarr-models>=1.8.0`, the first release carrying 0.6 models
 - Add `Dataset.datatype`, the Mango datatype of the data
+- Add `Dataset.attributes`, the mango metadata that has no dedicated property, such as `intensity_f2i_offset_scale`
+  - Writers copy it to the output, so it survives a conversion; it previously was replaced with defaults (e.g. an identity `intensity_f2i_offset_scale`)
+  - Zarr stores it in the `mango` attribute; NetCDF writes a value it cannot store, such as a dict, as a JSON string with a warning
 - Add a `level` parameter to `dataset_from_zarr` to read a lower-resolution OME-Zarr multiscale level
 - Raise a clear `NotImplementedError` for mango's tiled NetCDF layout (`tiled_block_format`), which previously failed with an unrelated error
 - Read and write `rgba8` data as a `(c, z, y, x)` array

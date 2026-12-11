@@ -95,3 +95,32 @@ def test_roundtrip_netcdf_zarr_netcdf():
         assert final_dataset.voxel_unit == original_dataset.voxel_unit
         assert np.allclose(final_dataset.voxel_size, original_dataset.voxel_size)
         assert final_dataset.dimension_names == original_dataset.dimension_names
+
+
+@pytest.mark.skipif(
+    not (_HAS_NETCDF and _HAS_ZARR), reason="Requires both 'netcdf' and 'zarr' extras"
+)
+def test_attributes_roundtrip_netcdf_zarr_netcdf(tmp_path):
+    source = anu_ctlab_io.Dataset.from_path("tests/data/tomoLoRes_SS.nc")
+    source.attributes["intensity_f2i_offset_scale"] = np.array(
+        [-0.5, 2000.0], dtype=np.float32
+    )
+    source.to_path(tmp_path / "tomo.zarr")
+    anu_ctlab_io.Dataset.from_path(tmp_path / "tomo.zarr").to_path(tmp_path / "tomo.nc")
+    result = anu_ctlab_io.Dataset.from_path(tmp_path / "tomo.nc")
+
+    assert set(result.attributes) == set(source.attributes)
+    np.testing.assert_array_equal(
+        result.attributes["intensity_f2i_offset_scale"], [-0.5, 2000.0]
+    )
+
+
+@pytest.mark.skipif(not _HAS_NETCDF, reason="Requires 'netcdf' extra")
+def test_netcdf_writes_nested_attribute_as_json(tmp_path):
+    source = anu_ctlab_io.Dataset.from_path("tests/data/tomoLoRes_SS.nc")
+    source.attributes["nested"] = {"a": [1, "b"]}
+    with pytest.warns(UserWarning, match="'nested' as a JSON string"):
+        source.to_path(tmp_path / "tomo.nc")
+
+    result = anu_ctlab_io.Dataset.from_path(tmp_path / "tomo.nc")
+    assert result.attributes["nested"] == '{"a": [1, "b"]}'

@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
 import zarr
 from dask.delayed import Delayed, delayed
 
@@ -285,6 +286,10 @@ def _build_mango_attrs(
         "intensity_f2i_offset_scale": [0.0, 1.0],
         "offset_to_coordinate_origin_xyz": [0.0, 0.0, 0.0],  # FIXME
         "coordinate_origin_xyz": [0, 0, 0],  # FIXME
+        **{
+            k: v.tolist() if isinstance(v, np.ndarray | np.generic) else v
+            for k, v in dataset.attributes.items()
+        },
     }
 
     if dataset_id is not None:
