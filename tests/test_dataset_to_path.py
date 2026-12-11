@@ -1,5 +1,7 @@
+import gc
 import inspect
 import tempfile
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -182,3 +184,37 @@ def test_unknown_writer_option_is_a_deprecated_attribute(_make_dataset, tmp_path
     with xr.open_dataset(path, engine="h5netcdf") as written:
         assert written.attrs["shard"] == 4
         assert written.attrs["operator"] == "me"
+
+
+@pytest.mark.parametrize("compute", [True, False])
+@pytest.mark.parametrize("name", ["tomo_x.nc", "x.zarr"])
+def test_to_path_can_overwrite_the_source(_make_dataset, tmp_path, name, compute):
+    if name.endswith(".zarr"):
+        pytest.importorskip("anu_ctlab_io.zarr")
+    path = tmp_path / name
+    _make_dataset((4, 4, 4))[0].to_path(path)
+    source = anu_ctlab_io.Dataset.from_path(path)
+    expected = source.data.compute() + 1
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        written = anu_ctlab_io.Dataset.from_modified(
+            source, data=source.data + 1
+        ).to_path(path, compute=compute, overwrite_original=True)
+    if not compute:
+        written.compute()
+    # xarray>=2026.12 shares one open handle per filename, so a live source serves the replaced file.
+    del source, written
+    gc.collect()
+
+    assert np.array_equal(anu_ctlab_io.Dataset.from_path(path).data.compute(), expected)
+    assert [p.name for p in tmp_path.iterdir()] == [name]
+
+
+def test_overwriting_the_source_without_overwrite_original_is_deprecated(
+    _make_dataset, tmp_path
+):
+    path = tmp_path / "tomo_x.nc"
+    _make_dataset((2, 2, 2))[0].to_path(path)
+    with pytest.warns(DeprecationWarning, match="overwrite_original=True"):
+        anu_ctlab_io.Dataset.from_path(path).to_path(path)

@@ -1,3 +1,5 @@
+import shutil
+import tempfile
 import warnings
 from copy import deepcopy
 from pathlib import Path
@@ -5,7 +7,7 @@ from typing import Any, cast
 
 import dask.array as da
 import numpy as np
-from dask.delayed import Delayed
+from dask.delayed import Delayed, delayed
 
 from anu_ctlab_io._datatype import DataType, StorageDType
 from anu_ctlab_io._format import read, write
@@ -15,6 +17,10 @@ from anu_ctlab_io._voxel_properties import VoxelUnit
 _HISTORY_MUTATION_DEPRECATED = (
     "Changing a Dataset's history in place is deprecated; use Dataset.from_modified with "
     "history_entry and history_key instead."
+)
+_OVERWRITE_ORIGINAL_DEPRECATED = (
+    "Writing a Dataset to the path it was read from without overwrite_original=True is "
+    "deprecated, and will raise an error in 2.0.0."
 )
 
 
@@ -35,6 +41,7 @@ class Dataset:
     _voxel_size: tuple[np.float32, np.float32, np.float32]
     _history: History
     _affine: np.ndarray | None
+    _source_path: Path | None = None
 
     def __init__(
         self,
@@ -101,7 +108,9 @@ class Dataset:
         :param path: The ``path`` to read data from.
         :rtype: :any:`Dataset`
         """
-        return read(Path(path), filetype, parse_history=parse_history, **kwargs)
+        dataset = read(Path(path), filetype, parse_history=parse_history, **kwargs)
+        dataset._source_path = Path(path).resolve()
+        return dataset
 
     def to_path(
         self,
@@ -110,6 +119,7 @@ class Dataset:
         filetype: str = "auto",
         dataset_id: str | None = "auto",
         compute: bool = True,
+        overwrite_original: bool = False,
         **kwargs: Any,
     ) -> Delayed | None:
         """Writes the :any:`Dataset` to the given ``path``.
@@ -127,16 +137,38 @@ class Dataset:
             - None: Generate new (legacy behavior)
         :param compute: If ``True`` (default), compute immediately. If ``False``, return
             a :any:`dask.delayed.Delayed` for deferred execution.
+        :param overwrite_original: Allow ``path`` to be the path this :any:`Dataset` was read from.
+            Without it, such a write is deprecated, and will be an error in 2.0.0.
+            Other :any:`Dataset`\\ s in this process that were read from ``path`` keep the old data.
+            With xarray 2026.12 or later, a new read of a NetCDF ``path`` while one of them is alive
+            also returns the old data, as xarray shares one open file handle per filename.
         :param kwargs: Additional keyword arguments passed to the format-specific writer.
         """
-        return write(
-            self,
-            Path(path),
-            filetype,
+        path = Path(path)
+        kwargs.update(
             dataset_id=self._dataset_id if dataset_id == "auto" else dataset_id,
             compute=compute,
-            **kwargs,
         )
+        # shortcut: this misses an output that has another name but still overlaps the source
+        # (e.g. a split write to x.nc lands in a source x_nc); compare the writer's outputs if that bites.
+        if path.resolve() != self._source_path:
+            return write(self, path, filetype, **kwargs)
+        if not overwrite_original:
+            warnings.warn(
+                _OVERWRITE_ORIGINAL_DEPRECATED, DeprecationWarning, stacklevel=2
+            )
+
+        # The writers clear their output before the lazy data reads it, so write beside the source first.
+        staging = Path(tempfile.mkdtemp(prefix=f".{path.name}.", dir=path.parent))
+        try:
+            written = write(self, staging / path.name, filetype, **kwargs)
+        except BaseException:
+            shutil.rmtree(staging)
+            raise
+        if written is None:
+            _move_into_place(staging, path.parent)
+            return None
+        return cast(Delayed, delayed(_move_into_place)(staging, path.parent, written))
 
     @property
     def voxel_size(self) -> tuple[np.float32, np.float32, np.float32]:
@@ -353,7 +385,7 @@ class Dataset:
         if affine is None and len(dimension_names) == len(source._dimension_names):
             affine = source._affine
 
-        return cls(
+        derived = cls(
             data=data if data is not None else source._data,
             dimension_names=dimension_names,
             voxel_unit=voxel_unit if voxel_unit is not None else source._voxel_unit,
@@ -363,3 +395,21 @@ class Dataset:
             dataset_id=new_dataset_id,
             affine=affine,
         )
+        # Its data can still read from the source's files.
+        derived._source_path = source._source_path
+        return derived
+
+
+def _move_into_place(staging: Path, destination: Path, _after: object = None) -> None:
+    """Replace each entry of ``destination`` with the entry of the same name in ``staging``.
+
+    ``_after`` is the delayed write, so that dask runs it first.
+    """
+    for entry in staging.iterdir():
+        target = destination / entry.name
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)
+        else:
+            target.unlink(missing_ok=True)
+        entry.rename(target)
+    staging.rmdir()

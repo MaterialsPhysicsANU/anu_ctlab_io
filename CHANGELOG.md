@@ -38,11 +38,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix netCDF writing with boolean dataset attributes
 - Fix `Dataset.to_path` writing Zarr-only options (e.g. `shards`, `chunks`) as netCDF attributes
 - Make `Dataset.affine` a read-only copy, so that changing it cannot also change the array the caller passed in, or the source of a `Dataset.from_modified`
+- Fix `Dataset.to_path` to the path that the `Dataset` was read from: the writer cleared the source before it read the data, so Zarr wrote wrong data and NetCDF failed. The writer now writes to a temporary directory beside the source, then moves the result into place
 
 ### Deprecated
 
 - Deprecate `Dataset.add_to_history` and `Dataset.update_history`, which change a `Dataset` in place; use `Dataset.from_modified` with `history_entry` instead
 - Deprecate passing unknown keyword arguments to `dataset_to_netcdf`, `dataset_to_zarr` or `Dataset.to_path`, which were written as attributes. Pass attributes in the new `extra_attrs` mapping instead; in 2.0.0 an unknown option will be an error
+- Deprecate `Dataset.to_path` to the path that the `Dataset` was read from; pass `overwrite_original=True` to do this deliberately. In 2.0.0 it will be an error without it
 - Deprecate `chunk_size_mb` and `max_shard_size_mb` for Zarr writing; these parameters are now ignored with a warning
 - Deprecate `max_file_size_mb` for NetCDF writing; ignored with a warning
 
