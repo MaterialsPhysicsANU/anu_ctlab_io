@@ -19,6 +19,8 @@ from ome_zarr_models.v06.image import ImageAttrs
 from ome_zarr_models.v06.multiscales import Dataset as OMEDataset
 from ome_zarr_models.v06.multiscales import Multiscale
 
+from anu_ctlab_io.zarr._multiscale import CHANNEL_AXIS
+
 if TYPE_CHECKING:
     from anu_ctlab_io.zarr._ome_writer import _OMELevel
 
@@ -103,7 +105,9 @@ def build_ome_attrs(
     :return: A JSON-ready dict.
     """
     axes = tuple(
-        Axis(name=axis_name, type="space", unit=voxel_unit)
+        Axis(name=axis_name, type="channel")
+        if axis_name == CHANNEL_AXIS
+        else Axis(name=axis_name, type="space", unit=voxel_unit)
         for axis_name in dimension_names
     )
 

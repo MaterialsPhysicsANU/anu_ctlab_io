@@ -5,6 +5,7 @@ This is an optional extra module, and must be explicitly installed to be used (e
 import importlib.util
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -53,11 +54,16 @@ def dataset_from_netcdf(
     dataset["data"] = dataset.data.astype(datatype.dtype)
     dataset.attrs = _update_attrs(dataset.attrs, parse_history)
     dataset_id = dataset.attrs.get("dataset_id")
+    data = dataset.data.data
+    dimension_names = tuple(map(str, dataset.data.dims))  # Use dims from data var only
+    if datatype is DataType.RGBA8:
+        # Mango interleaves the channels of each voxel along x.
+        z, y, x_channels = data.shape
+        data = data.reshape(z, y, x_channels // 4, 4).transpose(3, 0, 1, 2)
+        dimension_names = ("c", *dimension_names)
     return Dataset(
-        data=dataset.data.data,
-        dimension_names=tuple(
-            map(str, dataset.data.dims)
-        ),  # Use dims from data var only
+        data=data,
+        dimension_names=dimension_names,
         datatype=datatype,
         voxel_unit=VoxelUnit.from_str(dataset.attrs["voxel_unit"]),
         voxel_size=dataset.attrs["voxel_size"],
@@ -108,41 +114,47 @@ def _read_netcdf(
     if os.path.isdir(path):
         possible_files = [os.path.join(path, p) for p in os.listdir(path)]
         files = sorted(list(filter(os.path.isfile, possible_files)))
-        last_exc: OSError | None = None
-        for engine in _read_engines():
-            try:
-                return xr.open_mfdataset(
-                    files,
-                    engine=engine,
-                    combine="nested",
-                    concat_dim=[f"{datatype}_zdim"],
-                    combine_attrs="drop_conflicts",
-                    coords="minimal",
-                    compat="override",
-                    mask_and_scale=False,
-                    data_vars=[f"{datatype}"],
-                    **kwargs,
-                )
-            except OSError as e:
-                last_exc = e
-        raise OSError(
-            f"Could not read netCDF files in {path} with any available engine."
-        ) from last_exc
-    else:
-        last_exc = None
-        for engine in _read_engines():
-            try:
-                return xr.open_dataset(
-                    path,
-                    engine=engine,
-                    mask_and_scale=False,
-                    **kwargs,
-                )
-            except OSError as e:
-                last_exc = e
-        raise OSError(
-            f"Could not read netCDF file {path} with any available engine."
-        ) from last_exc
+        # A tiled block fails in open_mfdataset with an error that does not name the cause.
+        with _open_with_any_engine(xr.open_dataset, files[0]) as first_block:
+            _reject_tiled(first_block)
+        return _open_with_any_engine(
+            xr.open_mfdataset,
+            files,
+            combine="nested",
+            concat_dim=[f"{datatype}_zdim"],
+            combine_attrs="drop_conflicts",
+            coords="minimal",
+            compat="override",
+            mask_and_scale=False,
+            data_vars=[f"{datatype}"],
+            **kwargs,
+        )
+    return _reject_tiled(
+        _open_with_any_engine(xr.open_dataset, path, mask_and_scale=False, **kwargs)
+    )
+
+
+def _reject_tiled(dataset: xr.Dataset) -> xr.Dataset:
+    if "block_data" in dataset.variables:
+        raise NotImplementedError(
+            "Tiled NetCDF (mango's tiled_block_format) is not supported. "
+            "Export the data again from mango with tiled_block_format set to false."
+        )
+    return dataset
+
+
+def _open_with_any_engine(
+    opener: Callable[..., xr.Dataset], paths: str | list[str], **kwargs: Any
+) -> xr.Dataset:
+    last_exc: OSError | None = None
+    for engine in _read_engines():
+        try:
+            return opener(paths, engine=engine, **kwargs)
+        except OSError as e:
+            last_exc = e
+    raise OSError(
+        f"Could not read netCDF {paths} with any available engine."
+    ) from last_exc
 
 
 # Maybe netCDF3 support becomes optional at some point?
