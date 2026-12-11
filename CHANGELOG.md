@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix netCDF writing with boolean dataset attributes
 - Fix `Dataset.to_path` writing Zarr-only options (e.g. `shards`, `chunks`) as netCDF attributes
 - Make `Dataset.affine` a read-only copy, so that changing it cannot also change the array the caller passed in, or the source of a `Dataset.from_modified`
+- Fix `Dataset.to_path` to the path that the `Dataset` was read from: the writer cleared the source before it read the data, so Zarr wrote wrong data and NetCDF failed. The writer now writes to a temporary directory beside the source, then moves the result into place
 
 ### Deprecated
 
